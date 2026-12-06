@@ -807,7 +807,7 @@ def get_antigravity_status(force_refresh: bool = False) -> dict:
         "quota_unknown": quota_unknown,
         "quota_signal_at": signal.get("event_ts") if signal else None,
         "quota_signal_raw": signal.get("raw") if signal else "",
-        "primary_model": "Gemini 4 Argon / 3.8 Flash",
+        "primary_model": "Gemini 4 Neon / Carbon / Hydrogen",
         "extra_models": ["claude-sonnet-5-5", "claude-opus-5-5", "gpt-oss-120b"],
         "cost": "Incluído no plano (0€ extra por token)",
         "status": "limitado" if limited else "ok",
@@ -1075,7 +1075,7 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
             agents = ["Antigravity · Gemini (Execução Direta no Workspace)"]
             reason = "🃏 Gestão 2 Cartas (Gemini + DeepSeek): Gemini executa diretamente a ação no workspace do NAS."
     elif dim_level == 1:
-        agents = ["Antigravity (Gemini 3.8 Flash / 4 Argon)"]
+        agents = ["Antigravity (Gemini 4 Hydrogen / Neon)"]
         reason = "Tarefa rápida: resolvida diretamente pelo Maestro (Antigravity) a custo 0 das quotas semanais."
     elif dim_level == 4:
         agents = ["Antigravity (Scout/Validação)", "DeepSeek CLI Headless (Execução Batch API)"]
@@ -1087,7 +1087,7 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
             multi_agent = True
             reason = "Modding SpaceBourne 2: Antigravity pesquisa na web e lê tabelas grandes; Codex escreve a lógica técnica/binária."
         else:
-            agents = ["Antigravity (Gemini 4 Argon)", "DeepSeek CLI (Apoio de Scripts/Tabelas)"]
+            agents = ["Antigravity (Gemini 4 Neon)", "DeepSeek CLI (Apoio de Scripts/Tabelas)"]
             multi_agent = True
             reason = "Modding: Antigravity analisa ficheiros e web; DeepSeek CLI apoia na geração de scripts/dados."
     elif domain_key == "web":
@@ -1096,7 +1096,7 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
             multi_agent = True
             reason = "Site/DungenLabs: Antigravity inspeciona ficheiros/imagens a custo 0 e Claude Sonnet aplica o design/prosa (5x mais económico que Opus)."
         else:
-            agents = ["Antigravity (Gemini 4 Argon)"]
+            agents = ["Antigravity (Gemini 4 Neon)"]
             reason = "Quota do Claude Code em poupança/limite: Maestro assume diretamente mantendo qualidade visual."
     elif domain_key == "unity":
         if dim_level >= 3 and claude_ok_opus:
@@ -1112,7 +1112,7 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
             multi_agent = True
             reason = "Claude Max em proteção de quota: Antigravity + Codex asseguram lógica C# rigorosa no Polistrat."
         else:
-            agents = ["Antigravity (Gemini 4 Argon)", "DeepSeek CLI (Apoio C#)"]
+            agents = ["Antigravity (Gemini 4 Neon)", "DeepSeek CLI (Apoio C#)"]
             multi_agent = True
             reason = "Claude e Codex em poupança: Maestro + DeepSeek CLI executam."
     else:
@@ -1121,7 +1121,7 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
             multi_agent = True
             reason = "Pulso/NAS complexo: Antigravity lê os logs pesados a custo 0 e Codex valida a alteração crítica no sistema."
         else:
-            agents = ["Antigravity (Gemini 4 Argon)"]
+            agents = ["Antigravity (Gemini 4 Neon)"]
             reason = "Gestão NAS/Pulso: Antigravity analisa logs, imagens e serviços diretamente sem gastar a janela semanal do Claude Max."
 
     # ── Coerência final: um único motor efetivo, anunciado em todo o lado ──
@@ -1207,8 +1207,8 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
             "resolvida diretamente pelo Maestro (Antigravity)",
             f"resolvida diretamente por {engine_label}",
         )
-        reason = reason.replace("Antigravity (Gemini 4 Argon)", engine_label)
-        reason = reason.replace("Antigravity (Gemini 3.8 Flash / 4 Argon)", engine_label)
+        reason = reason.replace("Antigravity (Gemini 4 Neon)", engine_label)
+        reason = reason.replace("Antigravity (Gemini 4 Hydrogen / Neon)", engine_label)
         reason = reason.replace("Antigravity", engine_label)
         if "Motor efetivo" not in reason:
             if engine_origin == "task_route":
@@ -1530,6 +1530,14 @@ def delegate_worker(worker: str, prompt: str, cwd: str | None = None, extra_imag
         for img in images:
             cmd.extend(["-i", img])
         cmd.append(full_prompt)
+    elif worker == "agy":
+        # Antigravity como agente (pedido do Hubert, 2026-12-06): Gemini 4 Neon por omissão, outro com MAESTRO_AGY_MODEL.
+        if get_antigravity_status().get("limited"):
+            print("[Maestro] Antigravity sem quota agora. Aguarda o reset ou usa outro motor compatível.")
+            return 75
+        agy_model = os.environ.get("MAESTRO_AGY_MODEL") or "gemini-4-neon-high"
+        cmd = [str(LOCAL_BIN / "agy"), "--model", agy_model, "--dangerously-skip-permissions",
+               "--add-dir", PASTES_DIR, "--add-dir", work_cwd, "-p", full_prompt]   # -p tem de vir com o pedido logo a seguir
     elif worker == "deepseek":
         import maestro_budget as B
         B.require_bounded_cli()
@@ -1646,7 +1654,7 @@ def main() -> None:
     parser.add_argument("--plan", action="store_true", help="Apenas mede a dimensão e mostra o plano de agentes")
     parser.add_argument("--from-file", help="Lê o pedido a partir de um ficheiro .md (ex.: Pulso)")
     parser.add_argument("--image", "-i", action="append", default=[], help="Caminho de imagem a anexar e passar aos agentes filhos")
-    parser.add_argument("--delegate", choices=["sonnet", "opus", "haiku", "codex", "deepseek"],
+    parser.add_argument("--delegate", choices=["sonnet", "opus", "haiku", "codex", "deepseek", "agy"],
                         help="Delega uma sub-tarefa (e imagens) num agente especialista e limpa no fim")
     parser.add_argument("--substitute", action="store_true",
                         help="Força o arranque do Maestro Substituto (caso o Maestro principal esteja sem quota)")

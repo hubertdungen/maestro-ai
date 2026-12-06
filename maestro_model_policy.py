@@ -22,9 +22,18 @@ def profile(entry):
             'fable': ('reserve', 'Alternativa explícita; sem preferência automática de especialidade validada.'),
         }[engine]
     elif engine == 'agy':
+        # Gemini 4 (novembro de 2026): Neon é o de código, Carbon o de raciocínio, Hydrogen o agêntico barato; Argon só como orquestrador aqui.
         if 'flash' in model:
             tier, purpose = 'economy', 'Triagem e pesquisa curta; visão apenas se suportada pelo adaptador.'
-        elif 'hydrogen' in model or 'opus' in model:
+        elif 'orchestrator' in model:
+            tier, purpose = 'advanced', 'Orquestração: planos longos e coordenação de vários agentes no Antigravity.'
+        elif 'neon' in model:
+            tier, purpose = 'advanced', 'Código complexo e agentes de programação: o Gemini mais forte em código.'
+        elif 'carbon' in model:
+            tier, purpose = 'advanced', 'Raciocínio difícil, arquitetura e engenharia de software longa.'
+        elif 'hydrogen' in model:
+            tier, purpose = 'standard', 'Programação agêntica corrente e barata: repositório, debug, web, volume.'
+        elif 'argon' in model or 'opus' in model:
             tier, purpose = 'advanced', 'Análise e coordenação técnica de pedidos complexos.'
         elif 'gpt-oss' in model:
             tier, purpose = 'reserve', 'Alternativa de texto/código; visão não confirmada.'
@@ -115,6 +124,9 @@ ROUTING_TABLE = """TABELA DE PREFERÊNCIAS (tipo de tarefa → papel · motor ·
 | QA visual (capturas reais vs critérios) | review | opus | high |
 | Revisão de código exigente | review | sonnet ou codex terra | high |
 | Batch/processamento em massa | implementation | deepseek | — |
+| Código de um projeto longo quando o Claude ou o Codex estão acima do ritmo | implementation | agy gemini-4-neon | high |
+| Arquitetura ou raciocínio difícil com o Claude acima do ritmo | architecture | agy gemini-4-carbon | high |
+| Volume de código simples e barato | implementation | agy gemini-4-hydrogen | medium |
 | Unreal Engine / PC Windows do Hubert (via `ssh desktop`) | implementation | codex ou opus | high |
 Passos que mexem no PC/UE5 (`ssh desktop`) têm read_only=false e só podem ir para codex, opus, fable ou sonnet (o Maestro força isto); tarefas só de leitura não chegam ao PC: trabalham sobre capturas e logs que o implementador trouxe para o NAS, e nunca vão para deepseek/agy (sem ferramentas para ler o projeto).
 Quota apertada num grupo: troca para o motor equivalente de outro grupo antes de baixar o esforço de arquitetura ou QA."""
