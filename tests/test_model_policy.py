@@ -99,6 +99,21 @@ class RoutingTests(unittest.TestCase):
         self.assertTrue(catalogue['models'][0]['available'])
         self.assertFalse(P.ranked(catalogue['models'], 'complex'))
 
+    def test_over_pace_claude_and_paced_codex_shift_to_antigravity(self):
+        claude = dict(pace_status='acima_do_ritmo', five_hour_pct=7, seven_day_pct=76, pace_target_pct=38.3)
+        codex = dict(five_hour_est_pct=40, seven_day_pct=63, pace_blocked=True, limit_reached=False)
+        with patch.object(CORE, 'get_claude_quota', return_value=claude), \
+             patch.object(CORE, 'get_codex_quota', return_value=codex), \
+             patch.object(CORE, 'get_deepseek_balance', return_value=dict(available=True)), \
+             patch.object(CORE, 'get_antigravity_status', return_value=dict(limited=False, gemini_used_pct=14.0)), \
+             patch.object(CORE, 'choose_active_maestro', return_value=dict(engine='agy', name='Antigravity')):
+            web = CORE.classify_task('corrigir bug no layout HTML', '/tmp')
+            self.assertEqual(web['exec_engine'], 'agy')
+            unity = CORE.classify_task('implementar sistema Unity', '/tmp')
+            self.assertEqual(unity['exec_engine'], 'agy')
+            nas = CORE.classify_task('corrigir erro no Docker', '/tmp')
+            self.assertEqual(nas['exec_engine'], 'agy')
+
 
 if __name__ == '__main__':
     unittest.main()

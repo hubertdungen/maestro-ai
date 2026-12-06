@@ -260,7 +260,10 @@ def below_pace(engine, quotas):
     group = family(engine)
     q = quotas.get('antigravity' if group == 'agy' else group, {})
     if group == 'claude':
-        return q.get('seven_day_pct', 100) < q.get('pace_target_pct', 0)
+        target = q.get('pace_target_pct')
+        if isinstance(target, (int, float)):
+            return q.get('seven_day_pct', 100) < target
+        return q.get('pace_status', 'ok') == 'ok' and q.get('seven_day_pct', 100) < 80
     if group == 'codex':
         reset = q.get('seven_day_reset')
         if not isinstance(reset, (int, float)):
@@ -268,7 +271,12 @@ def below_pace(engine, quotas):
         ideal = max(0, min(100, 100 * (1 - (reset-time.time()) / (7*86400))))
         return q.get('seven_day_pct', 100) < ideal
     if group == 'agy':
-        return not q.get('limited', True) and q.get('gemini_used_pct', 100) < q.get('pace_target_pct', 0)
+        if q.get('limited', True):
+            return False
+        target = q.get('pace_target_pct')
+        if isinstance(target, (int, float)):
+            return q.get('gemini_used_pct', 100) < target
+        return q.get('gemini_used_pct', 0) < 80
     return False
 
 
@@ -361,7 +369,8 @@ def decide(task, plan, running):
     else:
         preferred = plan.get('exec_engine') or plan.get('recommended_engine')
         cheap = plan.get('dim_level', 2) == 1 and not task.get('images') and not task.get('docs')
-        pressure = x.get('five_hour_est_pct', 0) >= 75 or x.get('seven_day_pct', 0) >= 85
+        pressure = (x.get('five_hour_est_pct', 0) >= 75 or x.get('seven_day_pct', 0) >= 85
+                    or c.get('pace_status') in ('acima_do_ritmo', 'critico', 'limitado'))
         long_context = task.get('estimated_input_tokens', 0) >= 6000
         economy = cheap or ((pressure or long_context) and plan.get('dim_level', 2) <= 2 and not task.get('images'))
         candidates = ([ 'deepseek' ] if economy else []) + [preferred] + available

@@ -2659,3 +2659,10 @@ html[data-less-outlines] :focus-visible { outline-width: 1px; }
 
 .queue-pause-all { border:1px solid var(--line); border-radius:7px; padding:5px 8px; background:#17212d; color:#bae6fd; cursor:pointer; font:600 .68rem var(--mono); }
 .queue-pause-all:hover { border-color:var(--cyan); color:#fff; }
+
+.turn.st-jump-flash .bubble { animation: stJumpFlash 1.35s ease; }
+@keyframes stJumpFlash {
+  0%, 100% { box-shadow: none; }
+  20%, 55% { box-shadow: 0 0 0 2px rgba(56, 189, 248, .8), 0 0 24px rgba(56, 189, 248, .3); }
+}
+@media (prefers-reduced-motion:reduce) { .turn.st-jump-flash .bubble { animation: none; outline: 2px solid rgba(56, 189, 248, .8); } }

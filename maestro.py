@@ -997,7 +997,17 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
 
     claude_ok_sonnet = claude_q["pace_status"] != "limitado" and claude_q["five_hour_pct"] < 90 and claude_q.get("seven_day_pct", 0) < 100
     claude_ok_opus = claude_q["pace_status"] == "ok" and claude_q["five_hour_pct"] < 65 and claude_q.get("seven_day_pct", 0) < 88
-    codex_ok = codex_q["five_hour_est_pct"] < 92 and codex_q.get("seven_day_pct", 0) < 100
+    claude_target = claude_q.get("pace_target_pct")
+    claude_above_pace = (
+        claude_q.get("pace_status") in ("acima_do_ritmo", "critico", "limitado")
+        or (isinstance(claude_target, (int, float)) and claude_q.get("seven_day_pct", 0) >= claude_target)
+    )
+    codex_ok = (
+        codex_q["five_hour_est_pct"] < 92
+        and codex_q.get("seven_day_pct", 0) < 100
+        and not codex_q.get("limit_reached")
+        and not codex_q.get("pace_blocked", False)
+    )
     ag_q = get_antigravity_status()
     gemini_ok = not ag_q.get("limited", False)
     ds_ok = bool(ds_q.get("available", True))
@@ -1083,10 +1093,16 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
             multi_agent = True
             reason = "Modding: Antigravity analisa ficheiros e web; DeepSeek CLI apoia na geração de scripts/dados."
     elif domain_key == "web":
-        if claude_ok_sonnet:
+        if claude_ok_sonnet and not (claude_above_pace and (gemini_ok or codex_ok)):
             agents = ["Antigravity (Scout de Ficheiros/Visão)", "Claude Sonnet (UI/UX & Código Frontend - peso 0.2x)"]
             multi_agent = True
             reason = "Site/DungenLabs: Antigravity inspeciona ficheiros/imagens a custo 0 e Claude Sonnet aplica o design/prosa (5x mais económico que Opus)."
+        elif gemini_ok:
+            agents = ["Antigravity (Gemini 4 Neon)"]
+            reason = "Quota do Claude Code acima do ritmo/limite: Antigravity (Gemini 4) assume mantendo qualidade visual e protegendo o orçamento semanal."
+        elif codex_ok:
+            agents = ["Codex (gpt-6.1-sol)"]
+            reason = "Quota do Claude Code acima do ritmo/limite: Codex assume o desenvolvimento web."
         else:
             agents = ["Antigravity (Gemini 4 Neon)"]
             reason = "Quota do Claude Code em poupança/limite: Maestro assume diretamente mantendo qualidade visual."
@@ -1095,7 +1111,7 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
             agents = ["Antigravity (Scout C# / Unity Scene)", "Claude Opus (Arquitetura Core - peso 1.0x)", "Antigravity (Verificação Final)"]
             multi_agent = True
             reason = "Polistrat (Arquitetura Complexa): Antigravity filtra os scripts C# antes para o Opus gastar 80% menos tokens."
-        elif claude_ok_sonnet:
+        elif claude_ok_sonnet and not (claude_above_pace and (codex_ok or gemini_ok)):
             agents = ["Antigravity (Scout C#)", "Claude Sonnet (Implementação C# - peso 0.2x)"]
             multi_agent = True
             reason = "Polistrat (Unity): Antigravity recolhe o contexto e Claude Sonnet escreve o C# (poupando 80% da quota semanal face ao Opus)."
@@ -1103,6 +1119,13 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
             agents = ["Antigravity (Scout C#)", "Codex (gpt-6.1-sol)"]
             multi_agent = True
             reason = "Claude Max em proteção de quota: Antigravity + Codex asseguram lógica C# rigorosa no Polistrat."
+        elif gemini_ok:
+            agents = ["Antigravity (Gemini 4 Neon)"]
+            reason = "Claude Max acima do ritmo e Codex indisponível: Antigravity (Gemini 4 Neon) executa no Polistrat protegendo o orçamento semanal."
+        elif claude_ok_sonnet:
+            agents = ["Antigravity (Scout C#)", "Claude Sonnet (Implementação C# - peso 0.2x)"]
+            multi_agent = True
+            reason = "Polistrat (Unity): Antigravity recolhe o contexto e Claude Sonnet escreve o C# (sem alternativa abaixo do ritmo)."
         else:
             agents = ["Antigravity (Gemini 4 Neon)", "DeepSeek CLI (Apoio C#)"]
             multi_agent = True
@@ -1137,13 +1160,31 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
         specialist = None
         if is_batch and ds_ok and not needs_vision:
             specialist = "deepseek"
-        elif domain_key == "web" and claude_ok_sonnet:
-            specialist = "claude-sonnet"
+        elif domain_key == "web":
+            if claude_ok_sonnet and not (claude_above_pace and (gemini_ok or codex_ok)):
+                specialist = "claude-sonnet"
+            elif gemini_ok:
+                specialist = "agy"
+            elif codex_ok:
+                specialist = "codex"
+            elif claude_ok_sonnet:
+                specialist = "claude-sonnet"
         elif domain_key == "unity":
-            specialist = ("claude-opus" if dim_level >= 3 and claude_ok_opus else
-                          "claude-sonnet" if claude_ok_sonnet else "codex" if codex_ok else None)
-        elif domain_key in ("nas", "modding") and codex_ok:
-            specialist = "codex"
+            if dim_level >= 3 and claude_ok_opus:
+                specialist = "claude-opus"
+            elif claude_ok_sonnet and not (claude_above_pace and (codex_ok or gemini_ok)):
+                specialist = "claude-sonnet"
+            elif codex_ok:
+                specialist = "codex"
+            elif gemini_ok:
+                specialist = "agy"
+            elif claude_ok_sonnet:
+                specialist = "claude-sonnet"
+        elif domain_key in ("nas", "modding"):
+            if codex_ok:
+                specialist = "codex"
+            elif domain_key == "nas" and gemini_ok:
+                specialist = "agy"
         if specialist:
             recommended_engine = specialist
             # Opus shares Claude admission, but retains its stricter pace gate.
