@@ -1643,6 +1643,7 @@ function esc(s) {
   function buildTurnNode(m, animate) {
     var turn = document.createElement("div");
     turn.className = "turn" + (animate === false ? "" : " anim-in") + " " + (m.role === "user" ? "user" : "assistant");
+    if (m.turn_id) turn.setAttribute("data-turn-id", m.turn_id);
     var bubble = document.createElement("div");
     bubble.className = "bubble";
     var inner = "";
@@ -2775,6 +2776,89 @@ function esc(s) {
   })();
 
   window.__maestroState = state;
+  window.maestroJumpToRequest = function(turnKey, fallbackEl) {
+    var box = chatScrollBox();
+    var c = state.currentChat;
+    if (!box) return false;
+    var key = String(turnKey || '');
+    if (key === 'live' && state.activeJob) {
+      key = state.activeJob.task_id || ((state.activeJob.workflow || {}).turn_id) || 'live';
+    }
+    var msgs = (c && c.messages) ? c.messages : [];
+    var msgIdx = -1;
+    if (key && key !== 'live') {
+      msgIdx = msgs.findIndex(function(m){ return m.role === 'user' && m.turn_id && m.turn_id === key; });
+      if (msgIdx < 0) {
+        var anyIdx = msgs.findIndex(function(m){ return m.turn_id && m.turn_id === key; });
+        if (anyIdx >= 0) {
+          msgIdx = anyIdx;
+          for (var j = anyIdx; j >= 0; j--) {
+            if (msgs[j].role === 'user') { msgIdx = j; break; }
+          }
+        }
+      }
+      if (msgIdx < 0 && /^i:\d+$/.test(key)) {
+        var wantedPos = parseInt(key.slice(2), 10), seenPlans = 0;
+        for (var k = 0; k < msgs.length; k++) {
+          var pm = msgs[k];
+          if (pm.plan && ((pm.plan.workflow && pm.plan.workflow.nodes) || pm.turn_id)) {
+            if (seenPlans === wantedPos) {
+              msgIdx = k;
+              for (var u = k; u >= 0; u--) {
+                if (msgs[u].role === 'user') { msgIdx = u; break; }
+              }
+              break;
+            }
+            seenPlans++;
+          }
+        }
+      }
+    }
+    if (msgIdx >= 0 && msgIdx < _winFrom) {
+      _winFrom = Math.max(0, msgIdx - 2);
+      renderMessages();
+    }
+    var target = (msgIdx >= 0 && _turnCache[msgIdx] && _turnCache[msgIdx].el && _turnCache[msgIdx].el.parentNode === box)
+      ? _turnCache[msgIdx].el : null;
+    if (!target && key) {
+      var userTurns = box.querySelectorAll('.turn.user[data-turn-id]');
+      for (var ui = 0; ui < userTurns.length; ui++) {
+        if (userTurns[ui].getAttribute('data-turn-id') === key) { target = userTurns[ui]; break; }
+      }
+    }
+    if (!target && key) {
+      var wfTurns = box.querySelectorAll('.turn[data-wf-turn]');
+      for (var wi = 0; wi < wfTurns.length; wi++) {
+        if (wfTurns[wi].getAttribute('data-wf-turn') === key) {
+          var prev = wfTurns[wi].previousElementSibling;
+          target = (prev && prev.classList && prev.classList.contains('user')) ? prev : wfTurns[wi];
+          break;
+        }
+      }
+    }
+    if (!target && fallbackEl && box.contains(fallbackEl)) {
+      var fPrev = fallbackEl.previousElementSibling;
+      target = (fPrev && fPrev.classList && fPrev.classList.contains('user')) ? fPrev : fallbackEl;
+    }
+    if (!target && key === 'live' && _liveEl && box.contains(_liveEl)) {
+      var lPrev = _liveEl.previousElementSibling;
+      target = (lPrev && lPrev.classList && lPrev.classList.contains('user')) ? lPrev : _liveEl;
+    }
+    if (!target) return false;
+    noteChatIntent();
+    setChatFollow(false);
+    if (_autoScrollRaf) window.cancelAnimationFrame(_autoScrollRaf);
+    _autoScrollRaf = 0; _smoothUntil = 0;
+    var br = box.getBoundingClientRect(), tr = target.getBoundingClientRect();
+    box.scrollTo({ top: Math.max(0, box.scrollTop + tr.top - br.top - 16), behavior: 'instant' });
+    updateJumpEndBtn();
+    target.classList.remove('st-jump-flash');
+    void target.offsetWidth;
+    target.classList.add('st-jump-flash');
+    clearTimeout(target.__jumpFlashT);
+    target.__jumpFlashT = setTimeout(function(){ target.classList.remove('st-jump-flash'); }, 1400);
+    return true;
+  };
   /* ---- RIGHT INSPECTOR ---- */
   function setInspTab(key){
     state.inspTab = key;
@@ -6686,6 +6770,16 @@ function esc(s) {
     var pick = list.filter(function(x){ return x[0] === wanted || (wanted === 'live' && x[2]); })[0] || list[list.length - 1];
     var mm = S.fromWorkflow(pick[1], pick[0]); mm.label = pick[3] || ''; mm.n = list.indexOf(pick) + 1; mm.total = list.length; return mm;
   }
+  function pairUserTurn(el){
+    if (!el) return null;
+    var tid = el.getAttribute('data-wf-turn') || el.getAttribute('data-turn-id') || '';
+    var prev = el.previousElementSibling;
+    if (prev && prev.classList && prev.classList.contains('user')) {
+      var ptid = prev.getAttribute('data-turn-id') || '';
+      if (!tid || !ptid || tid === ptid) return prev;
+    }
+    return null;
+  }
   function followScroll(){
     var sc = document.getElementById('chatScroll'); if (!sc || sc.__restoring) return; /* a trocar de chat: sem reflows nem trocas de pedido a meio */
     var vr = sc.getBoundingClientRect(), mid = vr.top + vr.height * 0.5; var best = null, bd = 1e9, bestEl = null;
@@ -6693,8 +6787,10 @@ function esc(s) {
     sc.querySelectorAll('.turn[data-wf-turn]').forEach(function(el){
       if (!el.matches('.live-workflow') || el.children.length) total++;
       if (el.matches('.live-workflow') && !el.children.length) return;
-      var idx = i++, r = el.getBoundingClientRect(), d = Math.abs((r.top + r.bottom) / 2 - mid);
-      if (r.bottom < vr.top || r.top > vr.bottom) return; // fora do ecrã: o painel não o segue
+      var idx = i++, r = el.getBoundingClientRect(), u = pairUserTurn(el);
+      var rTop = u ? Math.min(r.top, u.getBoundingClientRect().top) : r.top;
+      var d = Math.abs((rTop + r.bottom) / 2 - mid);
+      if (r.bottom < vr.top || rTop > vr.bottom) return; // fora do ecrã: o painel não o segue
       if (r.bottom < vr.top + 120) return; /* segue o primeiro plano ainda à vista */
       if (bestEl) return;
       if (d < bd){ var b = el.matches('[data-wf-turn]') ? el : el.querySelector('[data-wf-turn]'), t = b && b.getAttribute('data-wf-turn');
@@ -6721,8 +6817,9 @@ function esc(s) {
     activeEl.classList.add('st-linked');
     /* preso ao pedido: sobe/desce com ele (sem limite), cortado pelas bordas visíveis do chat */
     var sc = document.getElementById('chatScroll'), vr = sc.getBoundingClientRect(), r = activeEl.getBoundingClientRect(), h = panel.offsetHeight;
+    var u = pairUserTurn(activeEl), rTop = u ? Math.min(r.top, u.getBoundingClientRect().top) : r.top;
     /* sticky dentro do plano: topo do plano → encosta ao topo do chat enquanto o plano durar → sai com o fundo do plano */
-    var top = Math.min(Math.max(r.top, vr.top + 8), Math.max(vr.top + 8, r.bottom - h));
+    var top = Math.min(Math.max(rTop, vr.top + 8), Math.max(vr.top + 8, r.bottom - h));
     panel.style.bottom = 'auto'; panel.style.top = top + 'px';
     panel.style.clipPath = 'inset(0 -60px ' + Math.max(0, top + h - vr.bottom) + 'px -60px)';
     feather(Math.max(0, top + h - vr.bottom));
@@ -6774,9 +6871,8 @@ function esc(s) {
     var evs = [];
     m.nodes.forEach(function(n){ if (n.started) evs.push([n.started, ui('Início · ','Started · ') + n.title]); if (n.finished) evs.push([n.finished, (LBL[n.status] || n.status) + ' · ' + n.title]); if (n.guided) evs.push([n.started || 0, n.guided + ui(' orientação(ões) · ',' guidance update(s) · ') + n.title]); });
     evs.sort(function(a, b){ return a[0] - b[0]; });
-    body.innerHTML = '<button type="button" class="st-req" id="stReq" title="' + ui('Ir para este pedido','Go to this request') + '"><small>' + ui('Pedido ','Request ') + m.n + '/' + m.total + '</small><span>' + e((m.label || '').slice(0, 140) || ui('(sem texto)','(no text)')) + '</span></button><section class="st-think' + (highlight ? ' pulse' : '') + '" id="stThink"><h4>💭 ' + ui('Pensamento do orquestrador','Orchestrator thinking') + '</h4><p>' + e(reason(m)) + '</p></section>' +
+    body.innerHTML = '<button type="button" class="st-req" id="stReq" data-turn="' + e(m.turn || '') + '" title="' + ui('Ir para este pedido','Go to this request') + '"><small>' + ui('Pedido ','Request ') + m.n + '/' + m.total + '</small><span>' + e((m.label || '').slice(0, 140) || ui('(sem texto)','(no text)')) + '</span></button><section class="st-think' + (highlight ? ' pulse' : '') + '" id="stThink"><h4>💭 ' + ui('Pensamento do orquestrador','Orchestrator thinking') + '</h4><p>' + e(reason(m)) + '</p></section>' +
       S.treeHTML(m) + (evs.length ? '<h4>' + ui('Decisões','Decisions') + '</h4><ol class="st-events">' + evs.slice(-12).map(function(x){ return '<li><time>' + (x[0] ? new Date(x[0] * 1000).toLocaleTimeString(ui('pt-PT','en-GB'), {hour:'2-digit', minute:'2-digit', second:'2-digit'}) : '') + '</time> ' + e(x[1]) + '</li>'; }).join('') + '</ol>' : '');
-    var rq = body.querySelector('#stReq'); if (rq) rq.onclick = function(){ if (activeEl) activeEl.scrollIntoView({block:'center', behavior:'smooth'}); };
     body.classList.remove('st-swap'); void body.offsetWidth; body.classList.add('st-swap');
     S.drawEdges(body);
     if (highlight){ var t = document.getElementById('stThink'); if (t) t.scrollIntoView({block:'nearest'}); thinkNext = false; pendingTurn = ''; pendingChat = ''; }
@@ -6790,6 +6886,15 @@ function esc(s) {
     panel.innerHTML = '<button type="button" class="st-toggle" id="stToggle" aria-controls="stBody" aria-expanded="false" aria-label="' + ui('Mostrar ou ocultar a estratégia','Show or hide strategy') + '" title="' + ui('Estratégia','Strategy') + '">🧭</button>' +
       '<div class="st-main"><header><strong>' + ui('Estratégia','Strategy') + '</strong><button type="button" class="st-close" id="stClose" aria-label="' + ui('Fechar','Close') + '">✕</button></header><div class="st-body" id="stBody"></div></div>';
     document.body.appendChild(panel); body = panel.querySelector('#stBody');
+    body.addEventListener('click', function(ev){
+      var rq = ev.target && ev.target.closest ? ev.target.closest('#stReq') : null;
+      if (!rq) return;
+      var t = rq.getAttribute('data-turn') || turn || '';
+      var ok = window.maestroJumpToRequest ? window.maestroJumpToRequest(t, activeEl) : false;
+      if (!ok && activeEl) activeEl.scrollIntoView({block:'start', behavior:'auto'});
+      if (wide()) followScroll();
+      else { setOpen(false); refresh(); }
+    });
     function close(){ setOpen(false); thinkNext = false; refresh(); panel.querySelector('#stToggle').focus(); }
     panel.querySelector('#stClose').onclick = close;
     panel.addEventListener('keydown',function(ev){ if(ev.key === 'Escape'){ ev.preventDefault(); close(); } });

@@ -142,3 +142,16 @@ class FlexTests(unittest.TestCase):
             n, worst = Q.flex_summary(path)
             self.assertEqual(n, 1)
             self.assertAlmostEqual(worst, round(30 - 200/7, 2))
+
+    def test_agy_below_pace_outranks_over_pace_claude_even_without_pace_target(self):
+        quotas = {
+            'codex': quota(63),
+            'claude': {'five_hour_pct': 7, 'seven_day_pct': 76, 'pace_target_pct': 38.3, 'pace_status': 'acima_do_ritmo'},
+            'antigravity': {'limited': False, 'gemini_used_pct': 14.0},
+            'deepseek': {'available': True},
+        }
+        self.assertTrue(Q.below_pace('agy', quotas))
+        self.assertFalse(Q.below_pace('claude-sonnet', quotas))
+        self.assertFalse(Q.below_pace('agy', {'limited': True, 'gemini_used_pct': 0}))
+        p = plan(exec_engine='claude-sonnet', available_engines=['agy', 'claude-sonnet', 'deepseek'], quotas=quotas)
+        self.assertEqual(Q.decide(dict(self.task, images=['x.png']), p, []), ('agy', 'ready'))
