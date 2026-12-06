@@ -2833,15 +2833,15 @@ function esc(s) {
     return '<span class="quota-batt ' + cls + '"><span class="batt-ico">🔋</span>' + body + '</span>';
   }
   function dsBudgetHtml(b) {
-    var sub = '<div class="stat-sub">Saldo em dólares (a API não expõe quota). A barra é o orçamento de hoje: 15 € ÷ dias do ciclo.</div>';
+    var sub = '<div class="stat-sub">Saldo real em USD pela API. A barra mostra o teto interno do Maestro, com reservas máximas para chamadas sem uso confirmado; não é gasto faturado.</div>';
     if (!b || !(b.daily_eur > 0)) return sub;
     var f = function(v){ return Number(v).toFixed(2).replace('.', ',') + ' €'; };
     var rem = Math.max(0, Math.min(100, (b.daily_eur - b.today_eur) / b.daily_eur * 100));
     var cycRem = Math.max(0, Math.min(100, b.remaining_eur / b.cap_eur * 100));
     var cls = quotaCls(rem, rem <= 0);
     return '<div class="meter-track battery" title="Orçamento diário"><div class="meter-fill ' + cls + '" style="width:' + rem + '%"></div></div>' +
-      '<div class="stat-sub">Hoje: gasto <b>' + f(b.today_eur) + '</b> de <b>' + f(b.daily_eur) + '</b> · resta <b>' + Math.round(rem) + '%</b>' +
-      '<br>Ciclo: gasto <b>' + f(b.spent_eur) + '</b> de ' + f(b.cap_eur) + ' · resta <b>' + Math.round(cycRem) + '%</b> · reset ' + esc(b.reset_at || '—') + '</div>';
+      '<div class="stat-sub">Hoje: contabilizado/reservado <b>' + f(b.today_eur) + '</b> de <b>' + f(b.daily_eur) + '</b> · resta <b>' + Math.round(rem) + '%</b>' +
+      '<br>Ciclo: contabilizado/reservado <b>' + f(b.spent_eur) + '</b> de ' + f(b.cap_eur) + ' · resta <b>' + Math.round(cycRem) + '%</b> · reset ' + esc(b.reset_at || '—') + '</div>';
   }
   function restText(used) {
     var rem = remainingPct(used);
@@ -3139,12 +3139,12 @@ function esc(s) {
           (motorTxt ? '<div class="stat-sub">' + (liveTurn ? 'A executar agora: ' : 'Motor do último turno: ') + '<b>' + esc(motorTxt) + '</b>' + (motorOrigin === "task_route" ? ' <span style="opacity:.75">(seleção automática por regras)</span>' : motorOrigin === "failover" ? ' <span style="opacity:.75">(substituição automática)</span>' : '') + '</div>' : '') +
         '</div>' +
         '<div class="stat-card' + (gLimited ? ' quota-exhausted' : '') + '">' +
-          '<div class="stat-head"><span>♊ Gemini / Antigravity</span>' + battHtml(gUsedRaw, a.limited) + '</div>' +
+          '<div class="stat-head"><span>♊ Gemini / Antigravity · quota do projeto</span>' + battHtml(gUsedRaw, a.limited) + '</div>' +
           '<div class="meter-track battery"><div class="meter-fill ' + gCls + '" style="width:' + (gRem == null ? 0 : gRem) + '%"></div></div>' +
           '<div class="stat-sub">' +
             (gUsed == null ? "sem leitura de quota" : '<span class="quota-used">' + gUsed + '% usado</span>' + (gLimited ? ' · <span class="quota-chip bad">ESGOTADO</span>' : '')) +
-            ' · Reset real: <b>' + esc(a.gemini_reset_fmt || "Livre") + '</b>' +
-            '<br>3P OAuth (projeto, não fiável): 5h resta <b>' + restText(a.models_3p_5h_used_pct) + '%</b> · 7d resta <b>' + restText(a.models_3p_7d_used_pct) + '%</b>' +
+            ' · Reset previsto do projeto: <b>' + esc(a.gemini_reset_fmt || "Sem leitura") + '</b>' +
+            '<br>3P OAuth (projeto, não reflete necessariamente os limites da conta): 5h resta <b>' + restText(a.models_3p_5h_used_pct) + '%</b> · 7d resta <b>' + restText(a.models_3p_7d_used_pct) + '%</b>' +
           '</div>' +
           (a.quota_note ? '<div class="quota-note">⚠️ ' + esc(a.quota_note) + '</div>' : '') +
           (a.quota_source ? '<div class="quota-src">fonte: ' + esc(a.quota_source) + '</div>' : '') +
@@ -4437,7 +4437,7 @@ function esc(s) {
     if (box.__chatId !== cid) {
       box.__chatId = cid; box.__editing = null; box.__dragging = false; box.__queueSig = null;
     }
-    var sig = state.lang + "|" + (state.queuePolicy || "fifo") + "|" + state.messageQueue.map(function(item){
+    var sig = state.lang + "|" + (state.queuePolicy || "fifo") + "|" + (state.queuePaused ? "paused" : "active") + "|" + state.messageQueue.map(function(item){
       return [item.id, item.status, item.reason, item.blocked_by, item.text, item.waiting_on, item.conflict, item.force].join("~");
     }).join("|");
     if (box.__queueSig === sig || box.__editing || box.__dragging || box.__saving) return;
@@ -4445,7 +4445,7 @@ function esc(s) {
     box.hidden = !state.messageQueue.length;
     /* Fila grande fecha-se sozinha (>3); a escolha manual do utilizador prevalece. */
     if (box.__userFold === undefined) box.classList.toggle('folded', state.messageQueue.length > 3);
-    box.innerHTML = state.messageQueue.length ? '<button type="button" class="queue-strip-head queue-fold" aria-label="' + ui('Recolher/expandir fila', 'Fold/unfold queue') + '">' + dualIco('queue','📥') + ' <span>' + ui('FILA MAESTRO', 'MAESTRO QUEUE') + ' · ' + state.messageQueue.length + '</span><span class="queue-chev" aria-hidden="true">⌃</span></button>' +
+    box.innerHTML = state.messageQueue.length ? '<button type="button" class="queue-strip-head queue-fold" aria-label="' + ui('Recolher/expandir fila', 'Fold/unfold queue') + '">' + dualIco('queue','📥') + ' <span>' + ui('FILA MAESTRO', 'MAESTRO QUEUE') + ' · ' + state.messageQueue.length + '</span></button><button type="button" class="queue-pause-all" aria-pressed="' + (!!state.queuePaused) + '">' + (state.queuePaused ? ui('Retomar tudo', 'Resume all') : ui('Pausar tudo', 'Pause all')) + '</button>' +
       state.messageQueue.map(function(item, idx){
         return '<div class="queue-item" data-qid="' + esc(item.id) + '" title="' + esc(queueTip(item, idx)) + '"><button type="button" class="queue-grip" aria-label="' + ui('Arrastar para reordenar. Teclas ↑ e ↓ para mover.', 'Drag to reorder. Use ↑ and ↓ to move.') + '" title="' + ui('Arrastar para reordenar · ↑ ↓', 'Drag to reorder · ↑ ↓') + '">⠿</button><span class="queue-item-txt"><b>#' + (idx+1) + '</b> ' + esc(item.text || ui("Anexo", "Attachment")) +
           ' <span class="request-status" data-status="' + (item.status === 'interrupted' ? 'interrupted' : 'waiting') + '">' + (item.status === 'interrupted' ? ui('interrompido', 'interrupted') : ui('em espera', 'waiting')) + '</span><br><small>' + esc(queueReason(item)) + '</small></span><div class="queue-item-acts">' +
@@ -4455,6 +4455,8 @@ function esc(s) {
           '<button type="button" data-qcancel="' + esc(item.id) + '" aria-label="' + ui('Remover da fila', 'Remove from queue') + '">' + dualIco('close','✕') + '</button></div></div>';
       }).join('') : '';
     var fold = box.querySelector('.queue-fold');
+    var pauseAll = box.querySelector('.queue-pause-all');
+    if (pauseAll) pauseAll.onclick = function(ev){ ev.stopPropagation(); api('/api/queue/policy',{paused:!state.queuePaused}).then(function(res){ state.queuePaused=!!res.paused; box.__queueSig=null; renderQueueStrip(); }); };
     if (fold) fold.onclick = function(){ box.__userFold = !box.classList.contains('folded'); box.classList.toggle('folded', box.__userFold); };
     function refreshQueue() {
       box.__queueSig = null;
@@ -4557,6 +4559,7 @@ function esc(s) {
       versions[res.chat.id] = res.activity_version;
     }
     if (res && res.queue_policy) state.queuePolicy = res.queue_policy;
+    if (res && typeof res.queue_paused === 'boolean') state.queuePaused = res.queue_paused;
     if (res && Array.isArray(res.queue)) { state.messageQueue = res.queue; renderQueueStrip(); }
     return true;
   }
