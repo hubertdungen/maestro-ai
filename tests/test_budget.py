@@ -41,6 +41,13 @@ class BudgetTests(unittest.TestCase):
         self.assertAlmostEqual(s['spent_eur'], B.EUR_PER_USD*(10*.3+20*1.2)/1e6, places=6)
         self.assertGreater(B.status(self.path, self.now)['today_eur'],0)
 
+    def test_openai_cache_hit_settlement(self):
+        payload = dict(model='deepseek-flash', messages=[dict(role='user', content='x'*12000)], max_tokens=100)
+        B.request(payload, lambda: {'usage': {'prompt_tokens': 10010, 'prompt_cache_hit_tokens': 10000, 'completion_tokens': 20}},
+                  path=self.path, now=self.now)
+        s = B.status(self.path, self.now)
+        self.assertAlmostEqual(s['spent_eur'], B.EUR_PER_USD*(10*.3+10000*.006+20*1.2)/1e6, places=6)
+
     def test_timeout_keeps_reservation(self):
         with self.assertRaises(TimeoutError):
             self.request(lambda: (_ for _ in ()).throw(TimeoutError()))

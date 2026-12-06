@@ -276,7 +276,8 @@ def below_pace(engine, quotas):
         target = q.get('pace_target_pct')
         if isinstance(target, (int, float)):
             return q.get('gemini_used_pct', 100) < target
-        return q.get('gemini_used_pct', 0) < 80
+        # Reserve the last 40% of the Antigravity window for vision/complex/coordination when subscriptions are tight.
+        return q.get('gemini_used_pct', 0) < 60
     return False
 
 

@@ -50,7 +50,24 @@ class GatewayTests(unittest.TestCase):
                     model='deepseek-flash', messages=[dict(role='user',content='Hi')], max_tokens=100, stream=True))
             self.assertEqual((r.status_code, r.content), (200, body))
             self.assertEqual(upstream.call_args.kwargs['headers']['x-api-key'], 'provider-secret')
-        self.assertAlmostEqual(B.status(self.path)['today_eur'], 1.1*(15*.3+20*1.2)/1e6, places=6)
+        self.assertAlmostEqual(B.status(self.path)['today_eur'], 1.1*(10*.3+5*.006+20*1.2)/1e6, places=6)
+
+    def test_large_cache_hit_session_does_not_exhaust_daily_budget(self):
+        body = (b'data: {"type":"message_start","message":{"usage":{"input_tokens":500,"cache_read_input_tokens":9500}}}\n\n'
+                b'data: {"type":"message_delta","usage":{"output_tokens":1000}}\n\n')
+        class Response:
+            status_code = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def iter_content(self, size): return iter([body])
+        with patch.object(G.requests, 'post', return_value=Response()):
+            with requests.Session() as client:
+                r = client.post(self.url+'/v1/messages', headers={'x-api-key':'local-token'}, json=dict(
+                    model='deepseek-flash', messages=[dict(role='user',content='x'*12000)], max_tokens=2000, stream=True))
+            self.assertEqual(r.status_code, 200)
+        snap = B.status(self.path)
+        self.assertAlmostEqual(snap['today_eur'], 1.1*(500*.3+9500*.006+1000*1.2)/1e6, places=6)
+        self.assertTrue(snap['available'])
 
     def test_insufficient_budget_blocks_upstream(self):
         with B.ledger(self.path) as d:

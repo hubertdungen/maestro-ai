@@ -113,6 +113,37 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(unity['exec_engine'], 'agy')
             nas = CORE.classify_task('corrigir erro no Docker', '/tmp')
             self.assertEqual(nas['exec_engine'], 'agy')
+        with patch.object(CORE, 'get_claude_quota', return_value=claude), \
+             patch.object(CORE, 'get_codex_quota', return_value=codex), \
+             patch.object(CORE, 'get_deepseek_balance', return_value=dict(available=True)), \
+             patch.object(CORE, 'get_antigravity_status', return_value=dict(limited=False, gemini_used_pct=62.3)), \
+             patch.object(CORE, 'choose_active_maestro', return_value=dict(engine='agy', name='Antigravity')):
+            nas_tight = CORE.classify_task('corrigir erro no Docker', '/tmp')
+        self.assertEqual(nas_tight['exec_engine'], 'deepseek')
+
+    def test_agy_prefers_native_gemini_over_3p_models(self):
+        agy_entries = [
+            M._entry('agy', 'claude-sonnet-5-5-high', 'Claude 5.5', [], None, 'test'),
+            M._entry('agy', 'gemini-4-hydrogen-high', 'Gemini 4 Hydrogen', [], None, 'test'),
+        ]
+        self.assertEqual(P.ranked(agy_entries, 'implementation', engine='agy')[0]['model'], 'gemini-4-hydrogen-high')
+
+    def test_quota_failover_prefers_deepseek_when_claude_is_above_pace(self):
+        entries = [
+            M._entry('agy', 'gemini-4-hydrogen-high', 'Gemini 4', [], None, 'test'),
+            M._entry('sonnet', 'sonnet', 'Claude Sonnet', [], None, 'test'),
+            M._entry('deepseek', 'configured', 'DeepSeek', [], None, 'test'),
+        ]
+        plan = dict(
+            quotas={'claude': {'pace_status': 'acima_do_ritmo', 'seven_day_pct': 77},
+                    'deepseek': {'available': True, 'budget': {'available': True}}},
+            exec_engine='agy', domain='NAS', dim_level=2,
+        )
+        with patch.object(M, 'catalog', return_value={'models': entries}), \
+             patch.object(W, '_execute_agent_turn', side_effect=[dict(rc=1, provider_rejection='quota'), dict(rc=0, text='Done')]) as execute:
+            r = W._execute_with_reserve('agy', 'Obj', 'Task', '/tmp', [], plan, 'nas', None)
+        self.assertEqual(r['rc'], 0)
+        self.assertEqual(execute.call_args_list[1].args[0], 'deepseek')
 
 
 if __name__ == '__main__':

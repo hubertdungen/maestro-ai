@@ -155,3 +155,15 @@ class FlexTests(unittest.TestCase):
         self.assertFalse(Q.below_pace('agy', {'limited': True, 'gemini_used_pct': 0}))
         p = plan(exec_engine='claude-sonnet', available_engines=['agy', 'claude-sonnet', 'deepseek'], quotas=quotas)
         self.assertEqual(Q.decide(dict(self.task, images=['x.png']), p, []), ('agy', 'ready'))
+
+    def test_tight_agy_and_over_pace_claude_route_non_image_task_to_deepseek(self):
+        quotas = {
+            'codex': quota(63),
+            'claude': {'five_hour_pct': 7, 'seven_day_pct': 77, 'pace_target_pct': 39.0, 'pace_status': 'acima_do_ritmo'},
+            'antigravity': {'limited': False, 'gemini_used_pct': 62.3},
+            'deepseek': {'available': True},
+        }
+        self.assertFalse(Q.below_pace('agy', quotas))
+        p = plan(exec_engine='agy', available_engines=['agy', 'claude-sonnet', 'deepseek'], quotas=quotas)
+        self.assertEqual(Q.decide(self.task, p, []), ('deepseek', 'economy'))
+        self.assertEqual(Q.decide(dict(self.task, images=['x.png']), p, []), ('agy', 'ready'))

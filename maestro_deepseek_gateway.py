@@ -22,6 +22,17 @@ def cli_command(argv):
     return [sys.executable, str(pathlib.Path(__file__).resolve()), '--'] + list(argv)
 
 
+def _anthropic_usage(usage):
+    # Messages input_tokens excludes cached tokens; settle cache reads at cache-hit rate.
+    prompt = usage.get('input_tokens')
+    output = usage.get('output_tokens')
+    cache_creation = usage.get('cache_creation_input_tokens') or 0
+    cache_read = usage.get('cache_read_input_tokens') or 0
+    if isinstance(prompt, int) and isinstance(cache_creation, int):
+        prompt += cache_creation
+    return dict(prompt_tokens=prompt, cache_read_tokens=cache_read, completion_tokens=output)
+
+
 def stream_usage(body):
     usage = {}
     for line in body.splitlines():
@@ -31,14 +42,10 @@ def stream_usage(body):
             event = json.loads(line[6:])
         except ValueError:
             continue
-        usage.update((event.get('message') or {}).get('usage') or {})
-        usage.update(event.get('usage') or {})
-    # Messages input_tokens excludes cached tokens; conservative peak/miss billing.
-    prompt = usage.get('input_tokens')
-    output = usage.get('output_tokens')
-    if isinstance(prompt, int):
-        prompt += usage.get('cache_read_input_tokens', 0) + usage.get('cache_creation_input_tokens', 0)
-    return dict(prompt_tokens=prompt, completion_tokens=output)
+        for src in ((event.get('message') or {}).get('usage'), event.get('usage')):
+            if isinstance(src, dict):
+                usage.update({k: v for k, v in src.items() if v is not None})
+    return _anthropic_usage(usage)
 
 
 def gateway(key, credential, budget_path=None, necessity='normal', reason=''):
@@ -144,9 +151,7 @@ def gateway(key, credential, budget_path=None, necessity='normal', reason=''):
 
 
 def _json_usage(body):
-    value = json.loads(body).get('usage') or {}
-    return dict(prompt_tokens=value.get('input_tokens', 0)+value.get('cache_read_input_tokens', 0)+value.get('cache_creation_input_tokens', 0),
-                completion_tokens=value.get('output_tokens'))
+    return _anthropic_usage(json.loads(body).get('usage') or {})
 
 
 def main():

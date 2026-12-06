@@ -1,6 +1,6 @@
 # DeepSeek no Maestro
 
-Verificado em 2026-11-13 na documentação oficial:
+Verificado em 2026-12-06 na documentação oficial:
 https://api-docs.deepseek.com/quick_start/pricing/
 https://api-docs.deepseek.com/guides/thinking_mode/
 
@@ -15,7 +15,7 @@ Pico oficial: segunda a sexta, 01:00–04:00 e 06:00–10:00 UTC,
 exceto feriados chineses. Search e Fetch: 0.75 USD/1000 pedidos bem-sucedidos.
 Search/Fetch do CLI passam pelo gateway com reserva de 0.00075 USD por pedido.
 Chamadas nativas de ferramentas pagas no modelo e uploads não são expostos;
-ferramentas locais do CLI continuam disponíveis. Revalidar preços até 2026-12-12.
+ferramentas locais do CLI continuam disponíveis. Revalidar preços até 2027-01-15.
 
 Preferência local de encaminhamento (não é um benchmark): Flash para triagem,
 leitura, scripts, batch e implementação corrente; esforço baixo por defeito.
@@ -37,8 +37,9 @@ com quota e orçamento; redline exige incidente urgente reconhecido pelo host.
 
 CLI e API usam deepseek-budget.json com bloqueio entre processos. Cada chamada
 reserva previamente um limite conservador (bytes de entrada + enquadramento,
-saída limitada); no fim, acerta pelos tokens reportados. Timeout/resultado
-incerto conserva reserva. A contabilização usa pico/sem cache e margem cambial
+saída limitada); no fim, acerta pelos tokens reportados (cache hit liquidado à
+tarifa oficial de cache hit: $0.006/1M em Flash e $0.044/1M em Pro). Timeout/resultado
+incerto conserva reserva. A contabilização usa tarifa de pico e margem cambial
 explícita de 1.10 EUR por USD; é teto conservador, não fatura nem câmbio atual.
 Por exemplo, 100k tokens de entrada + 10k saída Flash reservam cerca de
 0.0462 EUR nestas condições, antes do enquadramento. A mesma quantidade Pro

@@ -1173,6 +1173,8 @@ def _execute_with_reserve(engine, prompt, text, cwd, images, plan, folder_id, jo
             excluded_groups.add(MODELS.POLICY.profile(selection)['quota_group'])
         alternatives = [e for e in candidates if e['id'] not in excluded_models
                         and MODELS.POLICY.profile(e)['quota_group'] not in excluded_groups]
+        if result['provider_rejection'] == 'quota' and (quotas.get('claude') or {}).get('pace_status') in ('acima_do_ritmo', 'critico', 'limitado'):
+            alternatives = sorted(alternatives, key=lambda e: Q.family(e['engine']) == 'claude')
         if not alternatives:
             return result
         # A model-ID rejection may use another model in the same family. A
@@ -1581,7 +1583,8 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
             B.require_bounded_cli()
             critical = Q.essential_reserve({'text': raw_user_text}, plan)
             alternatives = [e for e in MODELS.POLICY.ranked(MODELS.catalog(quotas=plan.get('quotas'))['models'], 'implementation')
-                            if e['engine'] != 'deepseek' and not Q.pace_blocked(e['engine'], plan.get('quotas', {}))]
+                            if e['engine'] != 'deepseek' and not Q.pace_blocked(e['engine'], plan.get('quotas', {}))
+                            and not (Q.family(e['engine']) == 'claude' and (plan.get('quotas', {}).get('claude') or {}).get('pace_status') in ('acima_do_ritmo', 'critico', 'limitado'))]
             necessity = 'critical' if critical else 'essential' if not alternatives and plan.get('dim_level', 2) >= 2 else 'normal'
             if selection and selection.get('model') in ('deepseek-flash', 'deepseek-v4-pro'):
                 env['MAESTRO_DEEPSEEK_MODEL'] = selection['model']

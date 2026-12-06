@@ -1181,10 +1181,13 @@ def classify_task(prompt: str, cwd: str | None = None, extra_images: list[str] |
             elif claude_ok_sonnet:
                 specialist = "claude-sonnet"
         elif domain_key in ("nas", "modding"):
+            import maestro_model_policy as POLICY
             if codex_ok:
                 specialist = "codex"
-            elif domain_key == "nas" and gemini_ok:
+            elif domain_key == "nas" and gemini_ok and (ag_q.get("gemini_used_pct", 0) < 60 or not ds_ok or needs_vision or not claude_above_pace):
                 specialist = "agy"
+            elif ds_ok and claude_above_pace and not needs_vision and not POLICY.touches_ue(prompt):
+                specialist = "deepseek"
         if specialist:
             recommended_engine = specialist
             # Opus shares Claude admission, but retains its stricter pace gate.
