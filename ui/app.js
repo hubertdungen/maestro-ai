@@ -1822,26 +1822,153 @@ function esc(s) {
     }).join("");
   }
 
-  /* Atualiza as linhas de passos em sítio. Só se reconstrói o contentor quando
-     o número de linhas muda (primeiros passos); depois disso, cada poll mexe
-     apenas em textContent/classes — zero innerHTML, zero pisca. */
+  function twReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  function twSafeEnd(str, len) {
+    if (len > 0 && len < str.length) {
+      var code = str.charCodeAt(len - 1);
+      if (code >= 0xD800 && code <= 0xDBFF) len++;
+    }
+    return len;
+  }
+  function twCommonPrefix(a, b) {
+    var n = Math.min(a.length, b.length), i = 0;
+    while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+    if (i > 0 && i < n) {
+      var code = a.charCodeAt(i - 1);
+      if (code >= 0xD800 && code <= 0xDBFF) i--;
+    }
+    return i;
+  }
+  function syncBubbleTypingState(el) {
+    if (!el || !el.closest) return;
+    var bubble = el.closest(".live-work-bubble");
+    if (!bubble) return;
+    bubble.classList.toggle("is-typing", !!bubble.querySelector('[data-typing="true"]'));
+  }
+  function stopTypewriter(el) {
+    if (!el || !el.__tw) return;
+    if (el.__tw.raf) window.cancelAnimationFrame(el.__tw.raf);
+    el.__tw.raf = 0;
+    el.removeAttribute("data-typing");
+    syncBubbleTypingState(el);
+  }
+  function cancelTreeTypewriters(root) {
+    if (!root) return;
+    if (root.__tw) stopTypewriter(root);
+    root.querySelectorAll("[data-tw]").forEach(stopTypewriter);
+  }
+  function streamTypewriter(el, target, opts) {
+    if (!el) return;
+    opts = opts || {};
+    target = String(target == null ? "" : target);
+    var tw = el.__tw;
+    if (!tw) {
+      tw = { target: "", shown: 0, raf: 0, lastTs: 0, opts: opts };
+      el.__tw = tw;
+      el.dataset.tw = "1";
+    }
+    tw.opts = opts;
+    var renderFn = opts.onRender || function(slice, done, node) {
+      if (node.textContent !== slice) node.textContent = slice;
+      if (opts.caret !== false) node.classList.toggle("tw-caret", !done);
+    };
+    if (target === tw.target && (tw.raf || tw.shown >= target.length)) return;
+    if (tw.shown > 0) {
+      var shownSlice = tw.target.slice(0, tw.shown);
+      if (target.indexOf(shownSlice) === 0) {
+        /* Incremental append: keep current shown offset without backtracking. */
+      } else if (opts.preservePrefix) {
+        tw.shown = twCommonPrefix(shownSlice, target);
+      } else {
+        tw.shown = 0;
+      }
+    }
+    tw.target = target;
+    if (twReducedMotion() || opts.instant || !target || tw.shown >= target.length) {
+      if (tw.raf) { window.cancelAnimationFrame(tw.raf); tw.raf = 0; }
+      tw.lastTs = 0;
+      tw.shown = target.length;
+      el.removeAttribute("data-typing");
+      renderFn(target, true, el);
+      syncBubbleTypingState(el);
+      if (opts.onDone) opts.onDone(el);
+      return;
+    }
+    el.setAttribute("data-typing", "true");
+    syncBubbleTypingState(el);
+    if (tw.raf) return;
+    function tick(now) {
+      var cur = el.__tw;
+      if (!cur || !el.isConnected) {
+        if (cur) cur.raf = 0;
+        return;
+      }
+      var o = cur.opts || {};
+      var dt = cur.lastTs ? Math.min(48, Math.max(8, now - cur.lastTs)) : 16;
+      cur.lastTs = now;
+      var rem = cur.target.length - cur.shown;
+      var rate = o.mode === "status" ? Math.max(145, rem * 7.2) : Math.max(95, rem * 4.0);
+      var step = Math.max(1, Math.round(rate * (dt / 1000)));
+      cur.shown = twSafeEnd(cur.target, Math.min(cur.target.length, cur.shown + step));
+      var done = cur.shown >= cur.target.length;
+      var slice = cur.target.slice(0, cur.shown);
+      if (done) {
+        cur.raf = 0;
+        cur.lastTs = 0;
+        el.removeAttribute("data-typing");
+      }
+      var fn = o.onRender || function(s, d, node) {
+        if (node.textContent !== s) node.textContent = s;
+        if (o.caret !== false) node.classList.toggle("tw-caret", !d);
+      };
+      fn(slice, done, el);
+      syncBubbleTypingState(el);
+      if (done) {
+        if (o.onDone) o.onDone(el);
+      } else {
+        cur.raf = window.requestAnimationFrame(tick);
+      }
+    }
+    tw.raf = window.requestAnimationFrame(tick);
+  }
+  window.maestroStreamType = streamTypewriter;
+
+  /* Atualiza as linhas de passos em sítio sem recriar as anteriores, animando só a linha ativa. */
   function paintStepsFeed(feed, steps) {
     if (!feed) return;
     var list = (steps || []).slice(-6);
-    if (feed.children.length !== list.length) {
-      feed.innerHTML = stepsFeedHtml(steps);
-      return;
+    while (feed.children.length > list.length) {
+      var extra = feed.lastElementChild;
+      if (extra) { cancelTreeTypewriters(extra); extra.remove(); }
+    }
+    while (feed.children.length < list.length) {
+      var nr = document.createElement("div");
+      nr.className = "step-row tw-step-in";
+      nr.innerHTML = '<span></span><span></span>';
+      feed.appendChild(nr);
     }
     for (var i = 0; i < list.length; i++) {
       var row = feed.children[i];
-      if (!row || row.children.length < 2) { feed.innerHTML = stepsFeedHtml(steps); return; }
       var isLast = i === list.length - 1;
       if (row.classList.contains("latest") !== isLast) row.classList.toggle("latest", isLast);
       var ico = row.children[0], label = row.children[1];
       var icoTxt = isLast ? "▸" : "✓";
       if (ico.textContent !== icoTxt) ico.textContent = icoTxt;
       var labelTxt = routeText(statusText(list[i]));
-      if (label.textContent !== labelTxt) label.textContent = labelTxt;
+      if (isLast) {
+        if (label.__twTarget !== labelTxt) {
+          label.__twTarget = labelTxt;
+          streamTypewriter(label, labelTxt, { mode: "status", caret: true });
+          feed.scrollTop = feed.scrollHeight;
+        }
+      } else {
+        stopTypewriter(label);
+        label.classList.remove("tw-caret");
+        label.__twTarget = labelTxt;
+        if (label.textContent !== labelTxt) label.textContent = labelTxt;
+      }
     }
   }
 
@@ -1887,14 +2014,9 @@ function esc(s) {
     return cut;
   }
 
-  function paintLivePartial(pb, ptext) {
+  function renderPartialSlice(pb, slice, isTyping) {
     if (!pb) return false;
-    ptext = String(ptext || "");
-    if (!ptext) {
-      if (!pb.hidden) pb.hidden = true;
-      return false;
-    }
-    if (pb.hidden) pb.hidden = false;
+    slice = String(slice || "");
     var st = pb.querySelector(".lp-stable");
     var tl = pb.querySelector(".lp-tail");
     if (!st || !tl) {
@@ -1905,8 +2027,8 @@ function esc(s) {
       pb.__tail = "";
     }
     var changed = false;
-    var cut = liveStableCut(ptext);
-    var stable = ptext.slice(0, cut);
+    var cut = liveStableCut(slice);
+    var stable = slice.slice(0, cut);
     if (stable !== pb.__stable) {
       var prev = pb.__stable || "";
       if (prev && stable.indexOf(prev) === 0) {
@@ -1919,17 +2041,68 @@ function esc(s) {
       pb.__stable = stable;
       changed = true;
     }
-    var tail = ptext.slice(cut);
+    var tail = slice.slice(cut);
     if (tail !== pb.__tail) {
       /* Nó de texto puro: sem innerHTML não há elementos recriados, logo não
-         há "flash" enquanto o modelo escreve a resposta. O Markdown completo
-         entra no turno final, quando a execução termina. */
+         há "flash" enquanto o modelo escreve a resposta. */
       var safeTail = tail.trim() ? tail : "";
       if (tl.textContent !== safeTail) tl.textContent = safeTail;
       pb.__tail = tail;
       changed = true;
     }
+    pb.classList.toggle("empty", !slice.trim());
+    if (changed) stickToBottom();
     return changed;
+  }
+
+  function paintLivePartial(pb, ptext) {
+    if (!pb) return false;
+    ptext = String(ptext || "");
+    if (!ptext) {
+      stopTypewriter(pb);
+      if (pb.__tw) pb.__tw.target = "";
+      pb.__stable = "";
+      pb.__tail = "";
+      if (!pb.hidden) pb.hidden = true;
+      return false;
+    }
+    if (pb.hidden) pb.hidden = false;
+    streamTypewriter(pb, ptext, {
+      mode: "prose",
+      preservePrefix: true,
+      onRender: function(slice, done, node) {
+        renderPartialSlice(node, slice, !done);
+      }
+    });
+    return true;
+  }
+
+  function paintLiveProgressCurrent(current, currentText) {
+    if (!current) return;
+    currentText = String(currentText || "");
+    if (current.__twTarget === currentText) return;
+    var prevTarget = current.__twTarget || "";
+    current.__twTarget = currentText;
+    streamTypewriter(current, currentText, {
+      mode: "status",
+      preservePrefix: !!(prevTarget && currentText.indexOf(prevTarget) === 0),
+      onRender: function(slice, done, el) {
+        if (done) {
+          el.innerHTML = renderRichMarkdown(currentText);
+          stickToBottom();
+          return;
+        }
+        var line = el.querySelector(".tw-live-line");
+        if (!line) {
+          el.innerHTML = '<span class="tw-live-line tw-caret" data-typing="true"></span>';
+          line = el.querySelector(".tw-live-line");
+        }
+        if (line.textContent !== slice) {
+          line.textContent = slice;
+          stickToBottom();
+        }
+      }
+    });
   }
 
   function updateLiveTurn(el, j, force) {
@@ -1945,7 +2118,13 @@ function esc(s) {
     var badge = el.querySelector('.live-request-status');
     if (badge) { badge.dataset.status = waiting ? 'waiting' : 'running'; badge.textContent = waiting ? ui('em espera', 'waiting') : ui('a correr', 'running'); }
     var txt = el.querySelector(".step-txt");
-    if (txt) txt.textContent = statusText(j.current_step || "🧠 A orquestrar…");
+    if (txt) {
+      var stepLabel = statusText(j.current_step || "🧠 A orquestrar…");
+      if (txt.__twTarget !== stepLabel) {
+        txt.__twTarget = stepLabel;
+        streamTypewriter(txt, stepLabel, { mode: "status", caret: false });
+      }
+    }
     var timer = el.querySelector(".live-work-timer");
     if (timer) {
       var secs = Math.max(0, Math.round(j.elapsed_s || 0));
@@ -1964,11 +2143,23 @@ function esc(s) {
       od.hidden = !has;
       if (has) {
         var rl = od.querySelector(".od-route");
-        var txt = (route ? route : "") + (agents ? (route ? "   →   " : "") + agents : "");
-        if (rl.textContent !== txt) rl.textContent = txt;
+        var routeTxt = (route ? route : "") + (agents ? (route ? "   →   " : "") + agents : "");
+        if (rl.__twTarget !== routeTxt) {
+          rl.__twTarget = routeTxt;
+          streamTypewriter(rl, routeTxt, { mode: "status", caret: false });
+        }
         var wl = od.querySelector(".od-why");
         wl.hidden = !why;
-        if (why) wl.textContent = ui("porquê: ", "why: ") + why;
+        if (why) {
+          var whyTxt = ui("porquê: ", "why: ") + why;
+          if (wl.__twTarget !== whyTxt) {
+            wl.__twTarget = whyTxt;
+            streamTypewriter(wl, whyTxt, { mode: "status", caret: false });
+          }
+        } else {
+          stopTypewriter(wl);
+          wl.__twTarget = "";
+        }
       }
     }
 
@@ -1989,15 +2180,18 @@ function esc(s) {
       var updates = events.filter(function(e) { return e.kind === 'update' && String(e.text || '').trim(); });
       var currentText = updates.length ? updates[updates.length - 1].text : ui('À espera de uma atualização do motor…', 'Waiting for an engine update…');
       var current = progress.querySelector('.live-progress-current');
-      if (current.__src !== currentText) { current.__src = currentText; current.innerHTML = renderRichMarkdown(currentText); }
+      paintLiveProgressCurrent(current, currentText);
       progress.querySelector('.live-progress-hint').textContent = ui('Histórico de progresso', 'Progress history') + (updates.length ? ' · ' + updates.length : '');
       var updatesSig = JSON.stringify(updates);
       var updateList = progress.querySelector('.live-progress-updates');
       if (progress.__updatesSig !== updatesSig) {
+        var prevCount = progress.__updatesCount || 0;
         progress.__updatesSig = updatesSig;
+        progress.__updatesCount = updates.length;
         updateList.replaceChildren();
-        updates.forEach(function(e) {
+        updates.forEach(function(e, idx) {
           var row = document.createElement('div');
+          if (idx >= prevCount) row.className = 'tw-step-in';
           row.innerHTML = renderRichMarkdown(e.text);
           updateList.appendChild(row);
         });
@@ -2076,7 +2270,10 @@ function esc(s) {
   /* Cria o turno ao vivo se ainda não existir; nunca toca nos turnos já renderizados. */
   function ensureLiveTurn(j) {
     if (j.status !== "running") {
-      if (_liveEl && _liveEl.parentNode) _liveEl.remove();
+      if (_liveEl) {
+        cancelTreeTypewriters(_liveEl);
+        if (_liveEl.parentNode) _liveEl.remove();
+      }
       _liveEl = null;
       return;
     }
