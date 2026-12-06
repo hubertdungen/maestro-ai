@@ -16,9 +16,12 @@ STATE = pathlib.Path.home()/'.local/state/maestro/deepseek-budget.json'
 TZ = ZoneInfo('Europe/Lisbon')
 CAP = 15.0
 EUR_PER_USD = 1.10
-RATES_VALID_UNTIL = dt.date(2026, 12, 12)
+RATES_VALID_UNTIL = dt.date(2027, 1, 15)
 RATES = {'deepseek-flash': (.30, 1.20), 'deepseek-v4-flash': (.30, 1.20),
          'deepseek-v4-flash-vision-exp': (.30, 1.20), 'deepseek-v4-pro': (1.32, 3.96)}
+# Peak cache-hit USD/1M verified 2026-12-06 against api-docs.deepseek.com/quick_start/pricing/.
+CACHE_RATES = {'deepseek-flash': .006, 'deepseek-v4-flash': .006,
+               'deepseek-v4-flash-vision-exp': .006, 'deepseek-v4-pro': .044}
 YELLOW_EXTRA = .50
 RED_RESERVE = .20
 PRICING_SOURCE = 'https://api-docs.deepseek.com/quick_start/pricing/'
@@ -91,13 +94,13 @@ def _snapshot(data, now):
                 critical_available=spent < CAP-1e-9 and today < daily+YELLOW_EXTRA-1e-9 and now.date() <= RATES_VALID_UNTIL,
                 cycle_start=start.isoformat(), reset_at=end.isoformat(),
                 started_at=data['started_at'], eur_per_usd=EUR_PER_USD,
-                accounting='Contabilizado ou reservado, não gasto faturado; reservas sem uso confirmado mantêm o máximo; 1 USD = 1,10 EUR de orçamento',
+                accounting='Contabilizado ou reservado, não gasto faturado; cache hit liquidado à tarifa oficial (reservas sem uso confirmado mantêm o máximo); 1 USD = 1,10 EUR de orçamento',
                 cli_allowed=True, rates_valid_until=RATES_VALID_UNTIL.isoformat(),
                 yellow_extra_eur=YELLOW_EXTRA, red_reserve_eur=RED_RESERVE,
                 yellow_limit_eur=round(daily+YELLOW_EXTRA-RED_RESERVE, 6),
                 red_limit_eur=round(daily+YELLOW_EXTRA, 6),
                 zone='red' if today >= daily+YELLOW_EXTRA-RED_RESERVE else 'yellow' if today >= daily else 'normal',
-                pricing_source=PRICING_SOURCE, pricing_verified_at='2026-11-13')
+                pricing_source=PRICING_SOURCE, pricing_verified_at='2026-12-06')
 
 
 def status(path=None, now=None):
@@ -144,8 +147,23 @@ def request(payload, send, path=None, now=None, necessity='normal', reason='', r
     result = send()  # Exceptions retain reservation: server may have billed it.
     usage = result.get('usage') or {}
     prompt, completion = usage.get('prompt_tokens'), usage.get('completion_tokens')
-    if isinstance(prompt, int) and isinstance(completion, int) and 0 <= prompt <= input_bound and 0 <= completion <= maximum:
-        actual = EUR_PER_USD*((prompt*rates[0]+completion*rates[1])/1_000_000+request_fee_usd)
+    cache_read = usage.get('cache_read_tokens')
+    if cache_read is None:
+        # OpenAI /chat/completions reports prompt_tokens inclusive of cached hits.
+        hit = usage.get('prompt_cache_hit_tokens')
+        if hit is None:
+            hit = (usage.get('prompt_tokens_details') or {}).get('cached_tokens')
+        if isinstance(hit, int) and not isinstance(hit, bool) and isinstance(prompt, int) and 0 <= hit <= prompt:
+            cache_read = hit
+            prompt = prompt - hit
+        else:
+            cache_read = 0
+    if (isinstance(prompt, int) and not isinstance(prompt, bool)
+            and isinstance(cache_read, int) and not isinstance(cache_read, bool)
+            and isinstance(completion, int) and not isinstance(completion, bool)
+            and 0 <= prompt and 0 <= cache_read and prompt + cache_read <= input_bound and 0 <= completion <= maximum):
+        cache_rate = CACHE_RATES.get(payload.get('model'), rates[0])
+        actual = EUR_PER_USD*((prompt*rates[0]+cache_read*cache_rate+completion*rates[1])/1_000_000+request_fee_usd)
         with ledger(path) as data:
             data['days'][day] = max(0, data['days'].get(day, 0)-(reserved-actual))
     return result

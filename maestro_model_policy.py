@@ -75,9 +75,11 @@ def ranked(entries, role='implementation', read_only=False, images=False, engine
         # Stable preference for the current general coding model, retaining older
         # catalogue entries as alternatives when an ID is rejected.
         generation = 0 if '6.1' in model else 1 if '6-' in model else 2
+        # Within Antigravity, prefer native Gemini models over 3P Claude/GPT quotas.
+        agy_non_gemini = e.get('engine') == 'agy' and not model.lower().startswith('gemini-')
         return (p['tier'] != target, p['tier'] == 'reserve',
                 p['tier'] == 'advanced' if target != 'advanced' else False,
-                generation, 'sol' not in model, model)
+                generation, 'sol' not in model, agy_non_gemini, model)
     return sorted((e for e in entries if e.get('available', True) and e.get('automatic_available', True)
                    and (not engine or e['engine'] == engine)
                    and (not read_only or e.get('read_only_enforced'))
