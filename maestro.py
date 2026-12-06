@@ -815,45 +815,37 @@ def get_antigravity_status(force_refresh: bool = False) -> dict:
 
 
 def choose_active_maestro(force_substitute: bool = False) -> dict:
-    """Codex principal; Antigravity, Sonnet e DeepSeek como substitutos.
-
-    Uma estimativa histórica não confirma um bloqueio de quota. Os controlos
-    de orçamento da fila continuam a validar cada execução separadamente.
-    force_substitute ignora o principal e seleciona o primeiro substituto livre.
-    """
+    """Antigravity is the preferred orchestrator; Codex and other engines fail over."""
     agy = get_antigravity_status()
     codex = get_codex_quota()
     claude = get_claude_quota()
-    # O orçamento diário/semanal (pace_blocked) trava a execução de trabalho
-    # pesado no Codex, mas não a orquestração: o Maestro só cede perante um
-    # limite real confirmado (limit_reached) ou a janela de 5h quase cheia.
-    live_blocked = codex.get("source") == "wham_live" and codex.get("limit_reached") is True
-    if not force_substitute and codex["five_hour_est_pct"] < 85 and not live_blocked:
-        return {
-            "engine": "codex",
-            "name": "Codex CLI (Maestro Principal)",
-            "is_substitute": False,
-            "reason": "Codex é o Maestro principal; sem bloqueio confirmado de quota.",
-        }
-    if agy["installed"] and not agy["limited"]:
+    if agy.get("installed") and not agy.get("limited"):
         return {
             "engine": "agy",
-            "name": "Antigravity (Maestro Substituto #1)",
-            "is_substitute": True,
-            "reason": "Codex indisponível ou substituição forçada; Antigravity assume o comando.",
+            "name": "Antigravity (Maestro Principal)",
+            "is_substitute": False,
+            "reason": "Antigravity é o Maestro preferido e está disponível.",
         }
-    if claude["pace_status"] != "limitado" and claude["five_hour_pct"] < 85:
+    live_blocked = codex.get("source") == "wham_live" and codex.get("limit_reached") is True
+    if codex.get("five_hour_est_pct", 100) < 85 and not live_blocked:
+        return {
+            "engine": "codex",
+            "name": "Codex CLI (Maestro Substituto #1)",
+            "is_substitute": True,
+            "reason": "Antigravity indisponível; Codex assume sem bloqueio confirmado de quota.",
+        }
+    if claude.get("pace_status") != "limitado" and claude.get("five_hour_pct", 100) < 85:
         return {
             "engine": "claude-sonnet",
             "name": "Claude Sonnet (Maestro Substituto #2)",
             "is_substitute": True,
-            "reason": "Antigravity/Codex ocupados; Claude Sonnet (peso 0.2x) assume o comando.",
+            "reason": "Antigravity e Codex indisponíveis; Claude Sonnet assume o comando.",
         }
     return {
         "engine": "deepseek",
         "name": "DeepSeek CLI · orçamento controlado",
         "is_substitute": True,
-        "reason": "Subscrições em limite; DeepSeek Flash executa pelo gateway com orçamento diário e teto de 15 EUR/ciclo.",
+        "reason": "Subscrições em limite; DeepSeek Flash assume com orçamento controlado.",
     }
 
 

@@ -26,6 +26,17 @@ class PolicyTests(unittest.TestCase):
         self.task = dict(chat_id='chat', text='Corrige o menu', engine='auto')
         self.running = [dict(chat_id='chat', plan={'exec_engine':'codex'})]
 
+    def test_quota_failed_legacy_engine_can_use_capable_alternative(self):
+        task = dict(self.task, engine='fable', failed_engines=['fable', 'fable'],
+                    failure_notes=["fable: You've hit your 5-hour limit"])
+        self.assertEqual(Q.decide(task, plan(dim_level=3), []), ('codex', 'ready'))
+        task['model_id'] = 'explicit-model'
+        self.assertEqual(Q.decide(task, plan(dim_level=3), []), (None, 'quota'))
+
+    def test_engine_selection_without_quota_failure_stays_selected(self):
+        task = dict(self.task, engine='fable', failure_notes=['syntax error'])
+        self.assertEqual(Q.decide(task, plan(), []), (None, 'quota'))
+
     def test_two_tries_same_engine_then_others_then_exhausted(self):
         d = lambda f: Q.decide(dict(self.task, failed_engines=f), plan(dim_level=1), [])
         self.assertEqual(d(['codex']), ('codex', 'ready'))          # 2nd try, same engine

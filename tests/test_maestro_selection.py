@@ -17,24 +17,24 @@ class SelectionTests(unittest.TestCase):
              patch.object(M, 'get_claude_quota', return_value=dict(pace_status='ok' if claude else 'limitado', five_hour_pct=10)):
             return M.choose_active_maestro(force)
 
-    def test_codex_precedes_available_antigravity(self):
-        self.assertEqual(self.choose()['engine'], 'codex')
+    def test_antigravity_precedes_available_codex(self):
+        self.assertEqual(self.choose()['engine'], 'agy')
         self.assertFalse(self.choose()['is_substitute'])
 
     def test_historical_estimate_does_not_confirm_pace_block(self):
-        self.assertEqual(self.choose(dict(source='history_est', pace_blocked=True))['engine'], 'codex')
-        self.assertEqual(self.choose(dict(pace_status='desconhecido', pace_blocked=True))['engine'], 'codex')
+        self.assertEqual(self.choose(dict(source='history_est', pace_blocked=True))['engine'], 'agy')
+        self.assertEqual(self.choose(dict(pace_status='desconhecido', pace_blocked=True))['engine'], 'agy')
 
     def test_confirmed_limits_and_forced_substitute_skip_principal(self):
         for q in [dict(limit_reached=True), dict(five_hour_est_pct=85)]:
             self.assertEqual(self.choose(q)['engine'], 'agy')
-        # The daily pace budget holds heavy execution on Codex, not the orchestration role.
-        self.assertEqual(self.choose(dict(pace_blocked=True))['engine'], 'codex')
+        # Antigravity remains preferred when available.
+        self.assertEqual(self.choose(dict(pace_blocked=True))['engine'], 'agy')
         self.assertEqual(self.choose(force=True)['engine'], 'agy')
 
     def test_fallback_order(self):
-        self.assertEqual(self.choose(agy=False, force=True)['engine'], 'claude-sonnet')
-        self.assertEqual(self.choose(agy=False, claude=False, force=True)['engine'], 'deepseek')
+        self.assertEqual(self.choose(agy=False, force=True)['engine'], 'codex')
+        self.assertEqual(self.choose(agy=False, codex={'five_hour_est_pct': 90}, claude=False, force=True)['engine'], 'deepseek')
 
     def test_sidebar_live_snapshot_replaces_saved_snapshot(self):
         def flow(status):

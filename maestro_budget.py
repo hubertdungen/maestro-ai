@@ -40,10 +40,25 @@ def cycle(now):
     return start, end
 
 
+def effective_days(data, now):
+    """Keep legacy reservations for audit, but anchor this cycle to live account credit."""
+    days = dict(data['days'])
+    anchor = data.get('balance_anchor') or {}
+    start, end = cycle(now)
+    if anchor.get('cycle_start') == start.isoformat() and anchor.get('date') in days:
+        day = anchor['date']
+        days[day] = max(0, days[day] - float(anchor.get('ledger_today_eur', 0)))
+        for key in list(days):
+            if start.isoformat() <= key < day:
+                days[key] = 0
+        days[start.isoformat()] = days.get(start.isoformat(), 0) + float(anchor.get('base_spent_eur', 0))
+    return days
+
+
 def _daily(data, now):
     # Elastic: what is left of the cycle (before today) spread over the days left, today included.
     start, end = cycle(now)
-    before = sum(v for k, v in data['days'].items() if start.isoformat() <= k < min(end.isoformat(), now.date().isoformat()))
+    before = sum(v for k, v in effective_days(data, now).items() if start.isoformat() <= k < min(end.isoformat(), now.date().isoformat()))
     return max(0, CAP-before)/(end-now.date()).days
 
 
@@ -63,9 +78,10 @@ def ledger(path=None):
 
 def _snapshot(data, now):
     start, end = cycle(now)
-    spent = sum(v for k, v in data['days'].items() if start.isoformat() <= k < end.isoformat())
+    days = effective_days(data, now)
+    spent = sum(v for k, v in days.items() if start.isoformat() <= k < end.isoformat())
     daily = _daily(data, now)
-    today = data['days'].get(now.date().isoformat(), 0)
+    today = days.get(now.date().isoformat(), 0)
     return dict(cap_eur=CAP, daily_eur=round(daily, 6), spent_eur=round(spent, 6),
                 today_eur=round(today, 6), remaining_eur=round(max(0, CAP-spent), 6),
                 # Reservations are conservative: with under 10% of the day left the next request is refused,
@@ -75,7 +91,7 @@ def _snapshot(data, now):
                 critical_available=spent < CAP-1e-9 and today < daily+YELLOW_EXTRA-1e-9 and now.date() <= RATES_VALID_UNTIL,
                 cycle_start=start.isoformat(), reset_at=end.isoformat(),
                 started_at=data['started_at'], eur_per_usd=EUR_PER_USD,
-                accounting='Reserva conservadora: pico/sem cache; 1 USD = 1,10 EUR de orçamento',
+                accounting='Contabilizado ou reservado, não gasto faturado; reservas sem uso confirmado mantêm o máximo; 1 USD = 1,10 EUR de orçamento',
                 cli_allowed=True, rates_valid_until=RATES_VALID_UNTIL.isoformat(),
                 yellow_extra_eur=YELLOW_EXTRA, red_reserve_eur=RED_RESERVE,
                 yellow_limit_eur=round(daily+YELLOW_EXTRA-RED_RESERVE, 6),
@@ -115,8 +131,9 @@ def request(payload, send, path=None, now=None, necessity='normal', reason='', r
     with ledger(path) as data:
         snap = _snapshot(data, now)
         start, end = cycle(now)
-        spent = sum(v for k, v in data['days'].items() if start.isoformat() <= k < end.isoformat())
-        today = data['days'].get(day, 0)
+        days = effective_days(data, now)
+        spent = sum(v for k, v in days.items() if start.isoformat() <= k < end.isoformat())
+        today = days.get(day, 0)
         limit = daily_limit(snap['daily_eur'], necessity)
         if (reserved > CAP-spent or reserved > limit-today):
             raise RuntimeError('DeepSeek: orçamento diário/mensal insuficiente; aguarda reposição ou usa outro fornecedor')

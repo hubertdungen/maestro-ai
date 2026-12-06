@@ -27,3 +27,24 @@ class LimitsResumeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ResetWatcherTests(unittest.TestCase):
+    def test_due_reset_refreshes_provider_and_is_throttled(self):
+        from unittest.mock import Mock, patch
+        import maestro_web as W
+        claude = Mock(__name__='claude', side_effect=lambda **kw: {
+            'five_hour_reset': 99, 'five_hour_pct': 0 if kw else 100,
+            'seven_day_pct': 0, 'pace_status': 'ok'})
+        codex = Mock(__name__='codex', return_value={'pace_blocked': False})
+        agy = Mock(__name__='agy', return_value={'limited': True})
+        W._QUOTA_REFRESH.clear()
+        with patch.object(W.time, 'time', return_value=100), \
+             patch.object(W.M, 'get_claude_quota', claude), \
+             patch.object(W.M, 'get_codex_quota', codex), \
+             patch.object(W.M, 'get_antigravity_status', agy), \
+             patch.object(W.M, 'get_deepseek_balance', return_value={}):
+            self.assertTrue(W.quota_signature()[0])
+            W.quota_signature()
+        self.assertEqual(sum(c.kwargs.get('force_refresh', False) for c in claude.call_args_list), 1)
+        W._QUOTA_REFRESH.clear()

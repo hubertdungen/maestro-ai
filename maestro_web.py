@@ -2000,7 +2000,7 @@ def chat_activity_snapshot(chat_id, known=None):
             same = bool(known) and known == chat['_v']
         return {'chat': None if same else chat, 'chat_same': same, 'job': job,
                 'running': bool(job and job['status'] == 'running'),
-                'queue': queue, 'queue_policy': queue_policy(), 'activity_version': time.monotonic_ns()}
+                'queue': queue, 'queue_policy': queue_policy(), 'queue_paused': queue_settings()['paused'], 'activity_version': time.monotonic_ns()}
 
 
 def chat_subtasks(chat):
@@ -2090,12 +2090,17 @@ def _llm_independent(task, others):
 POLICY_PATH = M.STATE_DIR / "queue-policy.json"
 
 
-def queue_policy():
+def queue_settings():
     try:
-        p = json.loads(POLICY_PATH.read_text()).get('policy')
-        return p if p in Q.POLICIES else 'fifo'
+        data = json.loads(POLICY_PATH.read_text())
+        return {'policy': data.get('policy') if data.get('policy') in Q.POLICIES else 'fifo',
+                'paused': bool(data.get('paused', False))}
     except (OSError, ValueError, AttributeError):
-        return 'fifo'
+        return {'policy': 'fifo', 'paused': False}
+
+
+def queue_policy():
+    return queue_settings()['policy']
 
 
 import collections
@@ -2179,6 +2184,8 @@ def resume_after_limits_change():
 
 def schedule_turns_once():
     resume_after_limits_change()
+    if queue_settings()['paused']:
+        return
     with TURN_QUEUE.lock:
         mutation_version = TURN_QUEUE.mutation_version
         positions = {t['id']: i for i, t in enumerate(TURN_QUEUE.tasks)}
@@ -2261,6 +2268,8 @@ def schedule_turns_once():
                 current = next(t for t in TURN_QUEUE.tasks if t['id'] == task['id'])
                 if current['status'] != 'queued' or (load_chat(cid) or {}).get('archived'):
                     continue
+                if queue_settings()['paused']:
+                    return
                 TURN_QUEUE.update(task['id'], status='running', reason=reason, blocked_by=None, waiting_on=None, conflict=None, write_paths=task['write_paths'], assigned_engine=engine, estimated_input_tokens=task['estimated_input_tokens'])
                 if reason == 'flex':
                     try:
@@ -2337,12 +2346,36 @@ def start_turn_scheduler():
 
 
 def quota_signature():
-    """Coarse availability per plan, mirroring Q.decide thresholds; changes only on real shifts."""
-    c, x, a, d = M.get_claude_quota(), M.get_codex_quota(), M.get_antigravity_status(), M.get_deepseek_balance()
+    """Availability plus reset boundaries; refresh caches when a deadline is crossed."""
+    now = time.time()
+    readers = (M.get_claude_quota, M.get_codex_quota, M.get_antigravity_status)
+    quotas = [reader() for reader in readers]
+    deadlines = []
+    for reader, q in zip(readers, quotas):
+        due = []
+        for key in ('five_hour_reset', 'seven_day_reset', 'pace_resume_at', 'reset_at'):
+            value = q.get(key)
+            try:
+                ts = float(value) if isinstance(value, (int, float)) else M.dt.datetime.fromisoformat(str(value).replace('Z', '+00:00')).timestamp()
+            except (TypeError, ValueError):
+                continue
+            deadlines.append((key, ts, now >= ts))
+            if now >= ts and ts > 0:
+                due.append(ts)
+        # Bound retries if the provider continues reporting an expired reset.
+        if due and now - _QUOTA_REFRESH.get(reader.__name__, 0) >= 60:
+            _QUOTA_REFRESH[reader.__name__] = now
+            q.update(reader(force_refresh=True))
+    c, x, a = quotas
+    d = M.get_deepseek_balance()
     return (c.get('five_hour_pct', 100) < 90 and c.get('seven_day_pct', 100) < 100 and c.get('pace_status') != 'limitado',
             x.get('five_hour_est_pct', 100) < 92 and (x.get('seven_day_pct') or 0) < 100 and not x.get('pace_blocked', True),
             not a.get('limited', True), bool(d.get('available')),
-            x.get('five_hour_est_pct', 0) >= 75 or x.get('seven_day_pct', 0) >= 85)
+            x.get('five_hour_est_pct', 0) >= 75 or x.get('seven_day_pct', 0) >= 85,
+            tuple(deadlines))
+
+
+_QUOTA_REFRESH = {}
 
 
 def start_quota_watcher():
@@ -2358,7 +2391,7 @@ def start_quota_watcher():
                         for t in TURN_QUEUE.tasks:
                             if t['status'] == 'queued':
                                 t['checked_at'] = 0
-                                if t.get('reason') in ('quota', 'engine_busy', 'capacity'):
+                                if t.get('reason') in ('quota', 'daily_budget', 'engine_busy', 'capacity'):
                                     t['reason'] = 'evaluating'
                         TURN_QUEUE.save()
                     with JOBS_LOCK:
@@ -2368,7 +2401,7 @@ def start_quota_watcher():
                 last = sig
             except Exception as exc:
                 print(f'Quota watcher: {exc}', flush=True)
-            time.sleep(60)
+            time.sleep(5)
     threading.Thread(target=loop, daemon=True, name='maestro-quota-watcher').start()
 
 
@@ -3155,9 +3188,13 @@ class Handler(BaseHTTPRequestHandler):
             who = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip() + " · " + (self.headers.get("User-Agent") or "")[:70]
             return self._reply(200, CLOGIN.start(who) if u.path.endswith("start") else CLOGIN.submit(body.get("code"), who))
         if u.path == "/api/queue/policy":
+            settings = queue_settings()
             if body.get("policy") in Q.POLICIES:
-                POLICY_PATH.write_text(json.dumps({"policy": body["policy"]}))
-            return self._reply(200, {"ok": True, "policy": queue_policy()})
+                settings['policy'] = body['policy']
+            if isinstance(body.get('paused'), bool):
+                settings['paused'] = body['paused']
+            POLICY_PATH.write_text(json.dumps(settings))
+            return self._reply(200, {"ok": True, **settings})
 
         if u.path == "/api/chat/queue/cancel":
             task_id = str(body.get("task_id") or "")

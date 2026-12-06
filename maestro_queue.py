@@ -335,6 +335,14 @@ def decide(task, plan, running):
     flex = [] if reserve else [e for e in paced if flex_ok(e, task, plan, q)]
     available = regular + (paced if reserve else flex)
     requested = task.get('engine', 'auto')
+    # Legacy engine selections may recover through another capable provider after
+    # a confirmed quota failure. An explicitly pinned model remains pinned.
+    notes = ' '.join(task.get('failure_notes') or []).lower()
+    quota_failure = any(marker in notes for marker in
+                        ('hit your', 'rate limit', 'quota', 'usage limit', 'weekly limit'))
+    if (requested != 'auto' and not task.get('model_id') and quota_failure
+            and not any(family(e) == family(requested) for e in available)):
+        requested = 'auto'
     failed = task.get('failed_engines') or []  # one entry per failed attempt
     tried_fam = {family(e) for e in failed}
     if failed and requested == 'auto':

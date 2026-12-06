@@ -2656,3 +2656,6 @@ html[data-less-outlines] :focus-visible { outline-width: 1px; }
 @keyframes fgd{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 @keyframes fgf{to{fill-opacity:1;stroke-opacity:0;stroke-width:0}}
 @media (prefers-reduced-motion:reduce){.forge-link:hover .fgm *{animation:none}}
+
+.queue-pause-all { border:1px solid var(--line); border-radius:7px; padding:5px 8px; background:#17212d; color:#bae6fd; cursor:pointer; font:600 .68rem var(--mono); }
+.queue-pause-all:hover { border-color:var(--cyan); color:#fff; }
