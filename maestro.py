@@ -382,7 +382,10 @@ def get_codex_quota(force_refresh: bool = False) -> dict:
         week_value = sw.get("used_percentage", sw.get("used_percent"))
         week_pct = float(week_value) if week_value is not None else 0
         week_reset_ts = sw.get("reset_at")
-        daily = observe_daily(STATE_DIR / "codex-daily-usage.json", week_pct if week_value is not None else None, week_reset_ts, now)
+        try:
+            daily = observe_daily(STATE_DIR / "codex-daily-usage.json", week_pct if week_value is not None else None, week_reset_ts, now)
+        except OSError:
+            daily = {}
         status = "ok" if est_pct < 70 else ("atencao" if est_pct < 95 else "quase_no_limite")
         return {
             "msgs_5h": msgs_5h,

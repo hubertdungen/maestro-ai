@@ -162,8 +162,12 @@ def observe_daily(path, used, reset, now=None):
             record = dict(reset=reset, day=day, baseline=used, used=used,
                           partial=now - boundary > 120)
         tmp = path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(record))
-        tmp.replace(path)
+        try:
+            tmp.write_text(json.dumps(record))
+            tmp.replace(path)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
     return dict(daily_used_pct=max(0, record['used'] - record['baseline']),
                 daily_measurement_partial=record['partial'])
 
@@ -423,8 +427,12 @@ class TurnQueue:
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(self.tasks, ensure_ascii=False))
-        tmp.replace(self.path)
+        try:
+            tmp.write_text(json.dumps(self.tasks, ensure_ascii=False))
+            tmp.replace(self.path)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
 
     def add(self, body):
         with self.lock:
