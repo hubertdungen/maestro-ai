@@ -170,6 +170,17 @@ def run_turn(web, engine, full_prompt, user_text, cwd, images, plan, project, jo
         snapshot['turn_id'] = plan['turn_id']
         snapshot['coordinator'] = job.get('coordinator_label', web.M.ENGINE_DISPLAY.get(preferred, preferred))
         with web.JOBS_LOCK:
+            by_node = {c.get('node_id'): c for c in children if c.get('node_id')}
+            for node in snapshot.get('nodes', []):
+                ch = by_node.get(node.get('id'))
+                if ch:
+                    cp = ch.get('plan') or {}
+                    if not node.get('model_id') and cp.get('model_id'):
+                        node['model_id'] = cp['model_id']
+                    if not node.get('effort') and cp.get('effort'):
+                        node['effort'] = cp['effort']
+                    if not node.get('actual_agent') and ch.get('agent_label'):
+                        node['actual_agent'] = ch['agent_label']
             job['workflow'] = snapshot
             job['plan']['workflow'] = snapshot
             job['plan']['agents'] = [n.get('result', {}).get('agent_used') or web.M.ENGINE_DISPLAY.get(n['engine'], n['engine'])

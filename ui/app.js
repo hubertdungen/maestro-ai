@@ -1649,14 +1649,17 @@ function esc(s) {
     var inner = "";
 
     if (m.role === "assistant" && m.plan) {
+      var pipelineText = (!m.plan.multi_agent && m.plan.exec_engine_name)
+        ? m.plan.exec_engine_name
+        : (m.plan.agents || []).join(" ➔ ");
       inner +=
         '<details class="orch-details">' +
           '<summary>' + window.maestroRoleTag('maestro') + ' ' + ui('Orquestração', 'Orchestration') + ' · ' + esc(routeText(m.plan.domain)) + ' (' + esc(routeText(m.plan.dimension)) + ')' +
-            (m.plan.agents && m.plan.agents.length ? ' → ' + esc(m.plan.agents.join(" ➔ ")) : '') +
+            (pipelineText ? ' → ' + esc(pipelineText) : '') +
             (m.elapsed_s ? ' · ' + m.elapsed_s + 's' : '') +
           '</summary>' +
           '<div class="orch-body">' +
-            '<div><b>Pipeline:</b> ' + esc((m.plan.agents || []).join(" ➔ ")) + '</div>' +
+            '<div><b>Pipeline:</b> ' + esc(pipelineText) + '</div>' +
             (m.plan.reason ? '<div><b>' + ui('Porquê:', 'Why:') + '</b> ' + esc(m.plan.reason) + '</div>' : '') +
             (m.tools && m.tools.length ? '<div><b>' + ui('Execução:', 'Execution:') + '</b> ' + esc(m.tools.join(" · ")) + '</div>' : '') +
           '</div>' +
@@ -4024,14 +4027,34 @@ function esc(s) {
 
   // Etiqueta minimalista do modelo, com cor por empresa.
   window.mtag = function(engine, model){
-    var t = (String(model||'').split(':').pop() + ' ' + String(engine||'')).toLowerCase();
-    var m = t.match(/sonnet|opus|haiku|fable|sol\b|terra|luna|deepseek|gemini|argon|flash|gpt-oss|codex|claude|antigravity/);
-    if (!m) return '';
-    var k = m[0], fam = /sonnet|opus|haiku|fable|claude/.test(k) ? 'claude'
-      : /sol|terra|luna|codex/.test(k) ? 'openai'
+    var rawModel = String(model || '').split(':').pop().trim();
+    var eng = String(engine || '').trim();
+    if ((!rawModel || rawModel.toLowerCase() === 'configured') && eng) {
+      var inParens = eng.match(/\(([^)]+)\)/);
+      if (inParens && /gemini|gpt-|sol|terra|luna|astra|deepseek|sonnet|opus|haiku|fable|orchestrator|argon|neon|carbon|hydrogen|flash/i.test(inParens[1])) {
+        rawModel = inParens[1].trim();
+      }
+    }
+    var probe = (rawModel + ' ' + eng).toLowerCase();
+    var famMatch = probe.match(/sonnet|opus|haiku|fable|claude|gpt-oss|sol\b|terra|luna|astra|codex|deepseek|gemini|argon|neon|carbon|hydrogen|orchestrator|flash|antigravity|\bagy\b/);
+    if (!famMatch) return '';
+    var k = famMatch[0], fam = /sonnet|opus|haiku|fable|claude/.test(k) ? 'claude'
+      : /sol|terra|luna|astra|codex/.test(k) ? 'openai'
       : k === 'deepseek' ? 'deepseek' : 'google';
-    var label = k === 'claude' ? 'claude' : k === 'antigravity' ? 'gemini' : k === 'argon' || k === 'flash' ? k : k.replace(/\b/g,'');
-    return '<span class="mtag mtag-' + fam + '">' + label + '</span>';
+    var label = rawModel.toLowerCase();
+    if (!label || label === 'configured') {
+      label = k === 'claude' ? 'claude' : (k === 'antigravity' || k === 'agy') ? 'gemini' : k;
+    } else if (label === 'gemini-pro-orchestrator') {
+      label = 'orchestrator-carbon';
+    } else if (label.indexOf('gemini-pro-orchestrator-') === 0) {
+      label = 'orchestrator-' + label.slice('gemini-pro-orchestrator-'.length);
+    } else if (label.indexOf('claude-') === 0) {
+      label = label.slice('claude-'.length);
+    }
+    var tip = [model, engine].filter(Boolean).join(' · ');
+    return '<span class="mtag mtag-' + fam + '"' +
+      (tip ? ' title="' + tip.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;') + '"' : '') +
+      '>' + label.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</span>';
   };
 
   function makeChatRow(c, fmap) {
@@ -6857,7 +6880,7 @@ function esc(s) {
   // Pedido sem workflow multiagente: plano de um só passo montado a partir de m.plan.
   S.synth = function(msg){ var p = msg.plan || {}, status = msg.status || p.status || 'done';
     return {turn_id:msg.turn_id, coordinator:p.maestro_name || '', planning_source:'local_capability', reason:p.reason || '', created_at:msg.ts, status:status,
-      nodes:[{id:'n1', title:(p.agents && p.agents.length ? p.agents.join(' ➔ ') : (p.exec_engine_name || ui('Execução','Execution'))), status:status, engine:p.exec_engine || '', model_id:p.model_id || '', role:'executor'}]}; };
+      nodes:[{id:'n1', title:(p.agents && p.agents.length ? p.agents.join(' ➔ ') : (p.exec_engine_name || ui('Execução','Execution'))), status:status, engine:p.exec_engine_name || p.exec_engine || '', model_id:p.model_id || '', role:'executor'}]}; };
   S.fromSubtasks = function(tasks){
     return {turn:'', coord:ui('Orquestrador','Orchestrator'), reason:'', source:'', nodes:(tasks || []).map(function(t){
       return {id:t.node_id, title:t.title, status:normStatus(t.status), engine:t.engine, model:t.model, role:t.role, deps:t.deps || [], note:'', text:''}; })};

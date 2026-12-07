@@ -1229,9 +1229,23 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
             selection = MODELS.resolve(candidate['id'], plan.get('effort'))
         if not selection.get('read_only_enforced'):
             raise ValueError('Motor sem restrição de leitura verificada')
+    def _publish_live_plan(live_engine, live_label):
+        if job is None:
+            return
+        with JOBS_LOCK:
+            job["agent_label"] = live_label
+            live_plan = job.setdefault("plan", {})
+            if live_plan.get("exec_engine") != live_engine:
+                live_plan["engine_origin"] = "failover"
+            live_plan["exec_engine"] = live_engine
+            live_plan["exec_engine_name"] = live_label.removeprefix("Motor · ")
+            if selection:
+                live_plan["model_id"] = selection.get("id")
+                live_plan["effort"] = selection.get("effort")
+
     if selection and selection.get('transport') == 'deepseek-api':
-        if job is not None:
-            job['agent_label'] = 'Motor · DeepSeek API (' + selection['model'] + ')'
+        _ds_label = 'Motor · DeepSeek API (' + selection['model'] + ')'
+        _publish_live_plan('deepseek', _ds_label)
         res = READONLY.run(full_prompt, work_cwd, model=selection['model'],
                            effort=selection.get('effort'),
                            allowed_roots=[MAESTRO_DIR],
@@ -1271,13 +1285,7 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
         nonlocal provider_started_work, measured_usage
         events = ActivityStream(event_provider) if event_provider else None
         # Publicar o motor real antes de arrancar, incluindo após failover.
-        if job is not None:
-            with JOBS_LOCK:
-                live_plan = job.setdefault("plan", {})
-                if live_plan.get("exec_engine") != chosen:
-                    live_plan["engine_origin"] = "failover"
-                live_plan["exec_engine"] = chosen
-                live_plan["exec_engine_name"] = agent_label.removeprefix("Motor · ")
+        _publish_live_plan(chosen, agent_label)
         limit = AGENT_TIMEOUT_S if timeout_s is None else int(timeout_s)
         if job is not None and job.get('status') == 'stopped':
             raise RuntimeError('Interrompido antes de iniciar o processo')
@@ -1410,8 +1418,7 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
             if selection and selection['engine'] == 'agy':
                 cmd.extend(MODELS.command_config(selection))
                 agent_label = 'Motor · Antigravity (' + selection['model'] + ')'
-                if job is not None:
-                    job['agent_label'] = agent_label
+            _publish_live_plan(chosen, agent_label)
             _push_job_step(job, agent_label + " a analisar o pedido…")
             p = subprocess.Popen(
                 cmd,
@@ -1743,6 +1750,9 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
             jp["exec_engine"] = _exec_key
             jp["exec_engine_name"] = _exec_name
             jp["engine_origin"] = _exec_origin
+            if selection:
+                jp["model_id"] = selection.get("id")
+                jp["effort"] = selection.get("effort")
 
     return {
         "rc": rc,
@@ -1807,6 +1817,8 @@ def start_async_chat_job(chat: dict, eng_key: str, full_prompt: str, user_text: 
             "exec_engine_name": _engine_name,
             "engine_origin": (plan.get("engine_origin") if eng_key == "auto" else "user_choice"),
             "maestro_name": plan.get("maestro_name"),
+            "model_id": plan.get("model_id"),
+            "effort": plan.get("effort"),
         },
         "proc": None,
     }

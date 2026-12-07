@@ -181,10 +181,13 @@ class ProviderExecutionTests(unittest.TestCase):
 
     def test_agy_uses_exact_selected_id(self):
         out = '{"event":"result","result":{"response":"Completed"}}\n'
-        r = self.invoke('agy', 'agy:gemini-test-high', output=out)
+        job = {'plan': {}}
+        r = self.invoke('agy', 'agy:gemini-test-high', output=out, job=job)
         cmd = self.commands[0]
         self.assertEqual(cmd[cmd.index('--model')+1], 'gemini-test-high')
         self.assertIn('gemini-test-high', r['agent_used'])
+        self.assertEqual(job['plan']['model_id'], 'agy:gemini-test-high')
+        self.assertEqual(job['plan']['exec_engine_name'], 'Antigravity (gemini-test-high)')
         self.assertEqual(r['rc'], 0)
 
     def test_process_failure_is_preserved_even_when_stdout_nonempty(self):
