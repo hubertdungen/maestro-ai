@@ -2597,7 +2597,7 @@ html[data-less-outlines] :focus-visible { outline-width: 1px; }
 .mt-roles{margin:12px 0;font-size:.75rem}.mt-roles>summary{cursor:pointer;color:var(--muted);padding:8px 0}.mt-role-grid{display:grid;gap:9px;padding:8px 0}.mt-role-grid>div{display:flex;align-items:flex-start;gap:9px}.mt-role-grid .role-tag{flex-shrink:0}.mt-roles p{color:var(--muted);line-height:1.5}
 /* sub-pedidos na lista: o título ocupa o espaço, 1 linha com reticências; o tag do motor fica à direita sem encolher */
 .wf-subchats button>span:nth-child(2){flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:1.3}
-.wf-subchats button .mtag{flex:none;margin-left:6px}
+.wf-subchats button .mtag{flex:none;margin-left:6px;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wf-subchats button .wf-dot{flex:none}
 .turn-foot .mark-done{color:#7be0a4;border-color:rgba(123,224,164,.45)}
 .turn-foot .mark-done:hover{background:rgba(123,224,164,.14)}
