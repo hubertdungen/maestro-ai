@@ -426,8 +426,12 @@ def save_chat(chat: dict) -> dict:
                     chat['dismissed'] = _clean_dismissed(dismissed)
             except (OSError, ValueError):
                 pass
-        tmp.write_text(json.dumps(chat, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(p)
+        try:
+            tmp.write_text(json.dumps(chat, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(p)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
     return chat
 
 
@@ -1351,18 +1355,29 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
             t_err = threading.Thread(target=_pump, args=(p.stderr, err_chunks), daemon=True)
             t_out.start(); t_err.start()
             started = time.time()
-            while p.poll() is None:
-                if job.get("status") == "stopped":
-                    break
-                if limit > 0 and (time.time() - started) > limit:
-                    _kill_group(p)
-                    raise AgentTimeout(limit)
-                time.sleep(0.25)
             try:
-                p.wait(timeout=5)
-            except Exception:
-                _kill_group(p)
-            t_out.join(timeout=3); t_err.join(timeout=3)
+                while p.poll() is None:
+                    if job.get("status") == "stopped":
+                        break
+                    if limit > 0 and (time.time() - started) > limit:
+                        _kill_group(p)
+                        raise AgentTimeout(limit)
+                    time.sleep(0.25)
+                try:
+                    p.wait(timeout=5)
+                except Exception:
+                    _kill_group(p)
+                t_out.join(timeout=3); t_err.join(timeout=3)
+            finally:
+                for pipe in (p.stdout, p.stderr):
+                    if pipe:
+                        try:
+                            pipe.close()
+                        except Exception:
+                            pass
+                with JOBS_LOCK:
+                    if job.get("proc") is p:
+                        job["proc"] = None
             if events:
                 measured_usage = events.usage
             return (p.returncode or 0), events.output() if events else "".join(out_chunks), "".join(err_chunks) + ('\n' + '\n'.join(events.errors) if events else '')
@@ -1799,75 +1814,95 @@ def start_async_chat_job(chat: dict, eng_key: str, full_prompt: str, user_text: 
         ACTIVE_JOBS[job_key] = job
 
     def _worker():
+        was_stopped = False
+        failed = False
         try:
-            if not plan.get('read_only') and WORKFLOW.needs_workflow(user_text, plan):
-                res = RUNTIME.run_turn(sys.modules[__name__], eng_key, full_prompt, user_text, cwd, images, plan, proj_key, job)
-            else:
-                res = execute_agent_turn(eng_key, full_prompt, user_text, cwd, images, plan, folder_id=proj_key, job=job)
-            failed = res.get("rc", 0) != 0
-        except Exception as exc:
-            failed = True
-            res = {"text": f"Falha na execução: {type(exc).__name__}: {exc}", "agent_used": job["agent_label"],
-                   "elapsed_s": round(time.time()-job["t0"], 1), "plan": job["plan"], "tools": []}
-        with JOBS_LOCK:
-            was_stopped = job.get("status") == "stopped"
-        if was_stopped and job.get("stop_reason") == "steer":
-            return
-        if task_id and not failed and not was_stopped and not plan.get("read_only"):
-            res = quality_gate(res, eng_key, full_prompt, user_text, cwd, images, plan, proj_key, job, task_id)
+            try:
+                if not plan.get('read_only') and WORKFLOW.needs_workflow(user_text, plan):
+                    res = RUNTIME.run_turn(sys.modules[__name__], eng_key, full_prompt, user_text, cwd, images, plan, proj_key, job)
+                else:
+                    res = execute_agent_turn(eng_key, full_prompt, user_text, cwd, images, plan, folder_id=proj_key, job=job)
+                failed = res.get("rc", 0) != 0
+            except Exception as exc:
+                failed = True
+                res = {"text": f"Falha na execução: {type(exc).__name__}: {exc}", "agent_used": job["agent_label"],
+                       "elapsed_s": round(time.time()-job["t0"], 1), "plan": job["plan"], "tools": []}
             with JOBS_LOCK:
                 was_stopped = job.get("status") == "stopped"
-        with CHAT_STORAGE_LOCK:
-            latest_chat = load_chat(cid) or chat
-            message = {"role": "assistant", "text": res["text"], "agent_used": res["agent_used"],
-                       "elapsed_s": res["elapsed_s"], "plan": res["plan"], "tools": res["tools"],
-                       "ts": time.time(), "turn_id": task_id}
-            messages = latest_chat.setdefault("messages", [])
-            # Keep request/reply pairs in submission order even when workers finish out of order.
-            index = next((i+1 for i,m in enumerate(messages) if task_id and m.get("turn_id") == task_id and m.get("role") == "user"), len(messages))
-            existing = next((i for i,m in enumerate(messages) if task_id and m.get('turn_id') == task_id and m.get('role') == 'assistant'), None)
-            if existing is not None:
-                messages[existing] = message
-            else:
-                messages.insert(index, message)
-            save_chat(latest_chat)
-        if not failed and not was_stopped:
-            schedule_chat_title(cid)
-        if res.get('plan', {}).get('workflow'):
-            final_plan = res['plan']
-            M.update_shared_context(user_text, final_plan)
-            write_handover({'ts': time.time(), 'chat_id': cid, 'engine': final_plan.get('exec_engine'),
-                           'agent_label': res['agent_used'], 'project': proj_key,
-                           'status': 'falha' if failed else 'ok', 'objective': user_text[:600],
-                           'plan': {k: v for k, v in final_plan.items() if k not in ('workflow', 'quotas')},
-                           'workflow_path': str(M.STATE_DIR / 'workflows' / (str(task_id) + '.json')),
-                           'summary': res['text'][-1800:], 'next_step': 'Consultar o plano persistido; preservar tarefas concluídas.',
-                           'cwd': cwd})
-        if task_id:
-            cur = next((t for t in TURN_QUEUE.tasks if t['id'] == task_id), None) or {}
-            n = cur.get('auto_retries', 0)
-            if failed and not was_stopped and n < 4:
-                # ponytail: max 5 attempts (2 on the first engine + up to 3 others; see Q.decide); ceiling is attempts, not tokens.
-                tried = (cur.get('failed_engines') or []) + [cur.get('assigned_engine') or eng_key]
-                if res.get('provider_rejection') == 'quota' or re.search(
-                        r'orçamento diário/mensal insuficiente|RATE_LIMIT|usage limit|hit your[^\n]*limit|quota (?:exceeded|exhausted)',
-                        str(res.get('text') or ''), re.I):
-                    tried.append(tried[-1])  # counts as both attempts: the same account will refuse again
-                notes = ((cur.get('failure_notes') or []) + [(cur.get('assigned_engine') or eng_key) + ': ' + ' '.join(str(res.get('text') or '').split())[-300:]])[-3:]
-                TURN_QUEUE.update(task_id, status='queued', reason='evaluating', auto_retries=n + 1, assigned_engine=None, failed_engines=tried, failure_notes=notes)
-            else:
-                why = f'falhou {n + 1} vezes (motores: ' + ', '.join((cur.get('failed_engines') or []) + [cur.get('assigned_engine') or eng_key]) + ')'
-                if not (failed and not was_stopped and auto_heal(cid, task_id, why)):
-                    TURN_QUEUE.update(task_id, status="stopped" if was_stopped else ("interrupted" if failed else "done"), reason="interrupted" if failed else "done", gave_up=bool(failed and not was_stopped))
-                    if failed and not was_stopped:
-                        give_up_notice(cid, task_id, why)
-        with JOBS_LOCK:
-            if not was_stopped and job.get("status") == "running":
-                job["status"] = "failed" if failed else "done"
-                job["current_step"] = "Falhou · resultado parcial guardado" if failed else "✅ Concluído!"
-                job["finished_at"] = time.time()
-            elif was_stopped:
-                job["finished_at"] = time.time()
+            if was_stopped and job.get("stop_reason") == "steer":
+                return
+            if task_id and not failed and not was_stopped and not plan.get("read_only"):
+                res = quality_gate(res, eng_key, full_prompt, user_text, cwd, images, plan, proj_key, job, task_id)
+                with JOBS_LOCK:
+                    was_stopped = job.get("status") == "stopped"
+            with CHAT_STORAGE_LOCK:
+                latest_chat = load_chat(cid) or chat
+                message = {"role": "assistant", "text": res["text"], "agent_used": res["agent_used"],
+                           "elapsed_s": res["elapsed_s"], "plan": res["plan"], "tools": res["tools"],
+                           "ts": time.time(), "turn_id": task_id}
+                messages = latest_chat.setdefault("messages", [])
+                # Keep request/reply pairs in submission order even when workers finish out of order.
+                index = next((i+1 for i,m in enumerate(messages) if task_id and m.get("turn_id") == task_id and m.get("role") == "user"), len(messages))
+                existing = next((i for i,m in enumerate(messages) if task_id and m.get('turn_id') == task_id and m.get('role') == 'assistant'), None)
+                if existing is not None:
+                    messages[existing] = message
+                else:
+                    messages.insert(index, message)
+                save_chat(latest_chat)
+            if not failed and not was_stopped:
+                schedule_chat_title(cid)
+            if res.get('plan', {}).get('workflow'):
+                final_plan = res['plan']
+                M.update_shared_context(user_text, final_plan)
+                write_handover({'ts': time.time(), 'chat_id': cid, 'engine': final_plan.get('exec_engine'),
+                               'agent_label': res['agent_used'], 'project': proj_key,
+                               'status': 'falha' if failed else 'ok', 'objective': user_text[:600],
+                               'plan': {k: v for k, v in final_plan.items() if k not in ('workflow', 'quotas')},
+                               'workflow_path': str(M.STATE_DIR / 'workflows' / (str(task_id) + '.json')),
+                               'summary': res['text'][-1800:], 'next_step': 'Consultar o plano persistido; preservar tarefas concluídas.',
+                               'cwd': cwd})
+            if task_id:
+                cur = next((t for t in TURN_QUEUE.tasks if t['id'] == task_id), None) or {}
+                n = cur.get('auto_retries', 0)
+                if failed and not was_stopped and n < 4:
+                    # ponytail: max 5 attempts (2 on the first engine + up to 3 others; see Q.decide); ceiling is attempts, not tokens.
+                    tried = (cur.get('failed_engines') or []) + [cur.get('assigned_engine') or eng_key]
+                    if res.get('provider_rejection') == 'quota' or re.search(
+                            r'orçamento diário/mensal insuficiente|RATE_LIMIT|usage limit|hit your[^\n]*limit|quota (?:exceeded|exhausted)',
+                            str(res.get('text') or ''), re.I):
+                        tried.append(tried[-1])  # counts as both attempts: the same account will refuse again
+                    notes = ((cur.get('failure_notes') or []) + [(cur.get('assigned_engine') or eng_key) + ': ' + ' '.join(str(res.get('text') or '').split())[-300:]])[-3:]
+                    TURN_QUEUE.update(task_id, status='queued', reason='evaluating', auto_retries=n + 1, assigned_engine=None, failed_engines=tried, failure_notes=notes)
+                else:
+                    why = f'falhou {n + 1} vezes (motores: ' + ', '.join((cur.get('failed_engines') or []) + [cur.get('assigned_engine') or eng_key]) + ')'
+                    if not (failed and not was_stopped and auto_heal(cid, task_id, why)):
+                        TURN_QUEUE.update(task_id, status="stopped" if was_stopped else ("interrupted" if failed else "done"), reason="interrupted" if failed else "done", gave_up=bool(failed and not was_stopped))
+                        if failed and not was_stopped:
+                            give_up_notice(cid, task_id, why)
+        except Exception as post_exc:
+            # Ensure persistence failures (e.g. ENOSPC) never leave a phantom running job or queue entry.
+            failed = True
+            with JOBS_LOCK:
+                was_stopped = job.get("status") == "stopped"
+            err_msg = f"{type(post_exc).__name__}: {post_exc}"
+            if task_id and not was_stopped:
+                try:
+                    TURN_QUEUE.update(task_id, status="interrupted", reason="interrupted", error=err_msg, gave_up=True)
+                except Exception:
+                    with TURN_QUEUE.lock:
+                        cur = next((t for t in TURN_QUEUE.tasks if t['id'] == task_id), None)
+                        if cur and cur.get('status') == 'running':
+                            cur.update(status='interrupted', reason='interrupted', error=err_msg, gave_up=True)
+            _push_job_step(job, f"⚠ Erro ao guardar resultado: {err_msg}")
+        finally:
+            with JOBS_LOCK:
+                job["proc"] = None
+                if not was_stopped and job.get("status") == "running":
+                    job["status"] = "failed" if failed else "done"
+                    job["current_step"] = "Falhou · resultado parcial guardado" if failed else "✅ Concluído!"
+                    job["finished_at"] = time.time()
+                elif was_stopped and not job.get("finished_at"):
+                    job["finished_at"] = time.time()
 
     t = threading.Thread(target=_worker, daemon=True)
     t.start()
