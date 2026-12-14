@@ -1666,6 +1666,7 @@ function esc(s) {
         '</details>';
     }
     if (m.plan && m.turn_id) turn.setAttribute("data-wf-turn", m.turn_id); /* O plano lateral acompanha o turno inteiro, incluindo pedidos interrompidos. */
+    if (m.role === "assistant" && m.todos && m.todos.length) inner += '<details class="live-todos msg-todos">' + todosHtml(m.todos) + '</details>';
     inner += renderRichMarkdown(String(m.text || "").replace(/^\[apply-proposal-[^\]\n]+\]\n/, ""));
     if (m.docs && m.docs.length) {
       inner += '<div class="doc-chips">' + m.docs.map(function(d){
@@ -2108,6 +2109,16 @@ function esc(s) {
     });
   }
 
+  /* Lista de tarefas que o próprio agente mantém (TodoWrite / plano do Codex): o que já fez, o que faz agora, o que falta. */
+  function todosHtml(todos) {
+    var done = todos.filter(function(t){ return t.status === 'completed'; }).length;
+    return '<summary>' + ui('Tarefas ', 'Tasks ') + done + '/' + todos.length + '</summary><ol>' + todos.map(function(t){
+      var st = t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'now' : 'todo';
+      return '<li data-st="' + st + '"><span class="todo-mark" aria-hidden="true">' + (st === 'done' ? '✓' : st === 'now' ? '▸' : '○') + '</span>' +
+        '<span class="sr-only">' + (st === 'done' ? ui('feito: ', 'done: ') : st === 'now' ? ui('em curso: ', 'in progress: ') : ui('por fazer: ', 'to do: ')) + '</span>' + esc(t.text) + '</li>';
+    }).join('') + '</ol>';
+  }
+
   function updateLiveTurn(el, j, force) {
     if (!el || !j) return;
     var bubble = el.querySelector(".live-work-bubble");
@@ -2176,6 +2187,19 @@ function esc(s) {
       progress.innerHTML = '<summary><span class="live-progress-label"></span><span class="live-progress-current" role="status" aria-live="polite" aria-atomic="true"></span><span class="live-progress-hint"></span></summary><div class="live-progress-updates"></div><p class="live-progress-note"></p>';
       sub.insertAdjacentElement('afterend', progress);
     }
+    var todos = j.todos || [];
+    var todoBox = el.querySelector('.live-todos');
+    if (!todoBox && sub) {
+      todoBox = document.createElement('details');
+      todoBox.className = 'live-todos';
+      todoBox.open = true;
+      sub.insertAdjacentElement('afterend', todoBox);
+    }
+    if (todoBox) {
+      todoBox.hidden = waiting || !todos.length;
+      var todoSig = JSON.stringify(todos);
+      if (todoBox.__sig !== todoSig) { todoBox.__sig = todoSig; todoBox.innerHTML = todosHtml(todos); }
+    }
     var events = j.progress_events || [];
     if (progress) {
       progress.hidden = waiting;
@@ -2236,6 +2260,8 @@ function esc(s) {
       var bits = [];
       if (j.last_line) bits.push("↳ " + (j.last_line.length > 150 ? j.last_line.slice(0, 150) + "…" : j.last_line));
       if (j.cpu_s > 0) bits.push("cpu " + j.cpu_s + "s");
+      /* Intervalo medido nos trabalhos anteriores desta pasta, não uma promessa. */
+      if (j.typical_s) bits.push(ui("nesta pasta costuma levar ", "in this folder it usually takes ") + Math.round(j.typical_s[0] / 60) + "–" + Math.round(j.typical_s[1] / 60) + " min");
       if (j.idle_s > 180) bits.push(ui("Sem saída há ", "No output for ") + Math.round(j.idle_s / 60) + " min · " +
         (j.running_cmd ? ui("a correr: ", "running: ") + j.running_cmd : ui("a execução pode continuar ativa", "execution may still be active")));
       else if (j.idle_s > 20) bits.push(ui("sem saída há ", "no output for ") + Math.round(j.idle_s) + "s");
@@ -2265,6 +2291,7 @@ function esc(s) {
       var _maestro = j.maestro_label || (j.plan || {}).maestro_name || "";
       foot.textContent = (_maestro ? ui("Maestro disponível: ", "Available Maestro: ") + statusText(_maestro) + " · " : "") + statusText(j.agent_label || "Maestro AI") +
         (waiting ? ui(" · Em fila · aguarda execução", " · Queued · waiting to start") : ui(" · Em execução ao vivo (podes escrever abaixo para meter em fila ou orientar)", " · Running live (type below to queue a message or steer)")) +
+        (j.resumed ? ui(" · mesma sessão, retomada com a tua orientação", " · same session, resumed with your guidance") : "") +
         ((j.parallel_count || 0) > 1 ? ui(" · Agentes ativos: ", " · Active agents: ") + (j.active_agents || []).map(function(a){ return a.name; }).join(" + ") : "");
     }
     stickToBottom();
@@ -6691,7 +6718,7 @@ function esc(s) {
       var more=document.createElement('button');more.type='button';more.className='composer-panel-action';more.textContent=ui('Modelo e esforço…','Model and effort…');
       more.onclick=function(){closeComposerPanels(false);var b=document.getElementById('wfModelButton');if(b)b.click();};panel.appendChild(more);
     } else {
-      [['queue',ui('Meter em fila','Queue message'),ui('Guarda o pedido; o Maestro agenda quando puder executar.','Saves the request; Maestro schedules it when execution is possible.')],['append',ui('Juntar à anterior','Add to previous'),ui('Acrescenta o texto à última mensagem em fila, sem criar outro pedido.','Appends the text to the last queued message instead of creating a new request.')],['steer',ui('Orientar agora','Steer now'),ui('Envia instruções adicionais à tarefa em curso.','Sends additional instructions to the running task.')]].forEach(function(row){panel.appendChild(composerChoice(row[1],row[2],state.busyMode===row[0],function(){setBusyMode(row[0]);syncComposerControls();closeComposerPanels(true);}));});
+      [['queue',ui('Meter em fila','Queue message'),ui('Guarda o pedido; o Maestro agenda quando puder executar.','Saves the request; Maestro schedules it when execution is possible.')],['append',ui('Juntar à anterior','Add to previous'),ui('Acrescenta o texto à última mensagem em fila, sem criar outro pedido.','Appends the text to the last queued message instead of creating a new request.')],['steer',ui('Orientar agora','Steer now'),ui('O agente recebe a instrução e continua a mesma sessão, sem recomeçar do zero.','The agent gets the instruction and continues the same session, without starting over.')]].forEach(function(row){panel.appendChild(composerChoice(row[1],row[2],state.busyMode===row[0],function(){setBusyMode(row[0]);syncComposerControls();closeComposerPanels(true);}));});
       var pl=document.createElement('label');pl.className='queue-policy';pl.title=ui('Como o Maestro ordena os pedidos em espera (todos os chats). Dentro de cada chat mantém-se a ordem de chegada.','How Maestro orders waiting requests (all chats). Arrival order always holds inside a chat.');
       pl.innerHTML=ui('Ordem da fila','Queue order')+' <select>'+[['fifo',ui('Por chegada','By arrival')],['chat',ui('Um chat de cada vez','One chat at a time')],['short',ui('Mais curtos primeiro','Shortest first')],['auto',ui('Automática','Automatic')]].map(function(o){return '<option value="'+o[0]+'"'+(o[0]===(state.queuePolicy||'fifo')?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select>';
       var ps=pl.querySelector('select');ps.onchange=function(){state.queuePolicy=ps.value;api('/api/queue/policy',{policy:ps.value});};panel.appendChild(pl);

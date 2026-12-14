@@ -55,7 +55,7 @@ import maestro_workflow_ui as WORKFLOW_UI
 import maestro_table as TABLE
 import maestro_organizer as ORGANIZER  # noqa: E402
 import maestro_image_notes as IMGNOTES
-from maestro_activity import ActivityStream
+from maestro_activity import ActivityStream, checklist as ACTIVITY_CHECKLIST
 
 CHATS_DIR = M.STATE_DIR / "chats"
 TURN_QUEUE = Q.TurnQueue(M.STATE_DIR / "turn-queue.json")
@@ -994,6 +994,9 @@ def get_job_snapshot(chat_id: str) -> dict | None:
             "idle_s": round(max(0.0, time.time() - (j.get("last_output_ts") or time.time())), 1),
             "out_bytes": j.get("out_bytes", 0),
             "cpu_s": 0.0,
+            "todos": copy.deepcopy(j.get("todos") or []),
+            "typical_s": j.get("typical_s"),
+            "resumed": bool(j.get("resumed")),
         }
         all_workers = Q.executors([x for x in jobs if x.get('status') == 'running'])
         snap['active_agents'] = [{'name': x.get('agent_label'), 'step': x.get('current_step'), 'task': x.get('node_id')}
@@ -1013,6 +1016,7 @@ def get_job_snapshot(chat_id: str) -> dict | None:
             if live_children:
                 recent = max(live_children, key=lambda c: c.get('last_output_ts', c.get('t0', 0)))
                 snap['last_line'] = recent.get('last_line', '')
+                snap['todos'] = copy.deepcopy(recent.get('todos') or [])
                 snap['activity_detail'] = recent.get('activity_detail', '')
                 snap['progress_events'] = copy.deepcopy(recent.get('progress_events') or [])
                 snap['activity_age_s'] = round(max(0, time.time() - recent['activity_ts']), 1) if recent.get('activity_ts') else None
@@ -1120,6 +1124,10 @@ def _execute_with_reserve(engine, prompt, text, cwd, images, plan, folder_id, jo
     reserve = bool(plan.get('essential_reserve') and Q.essential_reserve({'text': text}, plan))
     entries = [e for e in entries if not Q.pace_blocked(e['engine'], quotas) or reserve
                or (plan.get('flex') and Q.family(e['engine']) == 'codex')]
+    if plan.get('resume_session') and plan.get('model_id') and not any(e['id'] == plan['model_id'] for e in entries):
+        # O modelo da sessão interrompida ficou sem quota: a orientação segue pelo caminho normal.
+        plan = {k: v for k, v in plan.items() if k not in ('resume_session', 'model_id', 'effort')}
+        plan['automatic_model'], pinned = True, False
     if plan.get('model_id') and not any(e['id'] == plan['model_id'] for e in entries):
         if pinned:
             raise ValueError('Modelo reservado pelo orçamento diário; aguarda quota ou escolhe alternativa compatível.')
@@ -1190,7 +1198,39 @@ def _execute_with_reserve(engine, prompt, text, cwd, images, plan, folder_id, jo
     return result
 
 
+def typical_duration(cwd, path=None):
+    """Quanto costuma levar um trabalho nesta pasta: [P25, P75] em segundos dos últimos 30 concluídos, ou None.
+
+    É um intervalo medido, não uma promessa: os turnos variam de minutos a horas."""
+    try:
+        lines = pathlib.Path(path or M.HISTORY_LOG).read_text(encoding='utf-8', errors='ignore').splitlines()[-600:]
+    except OSError:
+        return None
+    took = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get('cwd') == cwd and e.get('rc') == 0 and (e.get('elapsed_s') or 0) >= 120:
+            took.append(e['elapsed_s'])
+    took = sorted(took[-30:])
+    if len(took) < 5:
+        return None
+    return [int(took[len(took) // 4]), int(took[(3 * len(took)) // 4])]
+
+
 def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str, cwd: str, images: list[str], plan: dict, folder_id: str = "nas", job: dict | None = None) -> dict:
+    if plan.get('resume_session'):
+        session = plan['resume_session']
+        plan = {k: v for k, v in plan.items() if k != 'resume_session'}
+        res = _execute_agent_turn(engine_choice, full_prompt, raw_user_text, cwd, images, dict(plan, _resume=session), folder_id, job)
+        if res.get('rc', 0) == 0 or res.get('started_work') or (job and job.get('status') == 'stopped'):
+            return res
+        if job is not None:
+            with JOBS_LOCK:
+                job['resumed'] = False
+        _push_job_step(job, '↩ Não deu para retomar a sessão; a recomeçar com o contexto da conversa')
     t0 = time.time()
     _ho_chat = "" if plan.get("_workflow_internal") else ((job or {}).get("chat_id") or "")
     selection = MODELS.resolve(plan["model_id"], plan.get("effort")) if plan.get("model_id") else None
@@ -1218,6 +1258,14 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
             chosen = active["engine"]
 
     canonical_chosen = chosen.removeprefix('claude-')
+    resume = plan.get('_resume') or {}
+    resume = resume if resume.get('engine') == chosen and resume.get('id') and not plan.get('read_only') else None
+    if resume and job is not None:
+        with JOBS_LOCK:
+            job['resumed'] = True
+            job.setdefault('todos', resume.get('todos') or [])
+        _push_job_step(job, '🧭 A retomar a mesma sessão do agente com a tua orientação')
+    track = '' if plan.get('no_tools') or plan.get('read_only') else "\n\n[ACOMPANHAMENTO] Se o trabalho tiver 3 ou mais passos, escreve logo no início a lista de tarefas, uma por linha, no formato «- [ ] passo». Sempre que concluíres um passo, volta a escrever a lista inteira numa mensagem curta antes de continuares: «- [x]» feito, «- [>]» em curso, «- [ ]» por fazer. O Hubert segue o progresso por essa lista; a resposta final não a repete.\n"
     if selection and selection['engine'] != canonical_chosen:
         raise ValueError('O modelo selecionado não corresponde ao motor')
     # Exceção: o Antigravity a planear (sem ferramentas) corre em --mode plan, que não escreve.
@@ -1341,6 +1389,11 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
                         if events and events.started_tools:
                             provider_started_work = True
                         with JOBS_LOCK:
+                            if events and events.todos is not None:
+                                job['todos'] = copy.deepcopy(events.todos)
+                            if events and events.session_id and not plan.get('_workflow_internal'):
+                                job['session'] = {'engine': chosen, 'id': events.session_id, 'cwd': work_cwd,
+                                                  'model_id': (selection or {}).get('id'), 'effort': (selection or {}).get('effort')}
                             public_text = events.progress_text if events and sink is out_chunks else ''
                             if public_text or detail:
                                 timeline = job.setdefault('progress_events', [])
@@ -1413,7 +1466,8 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
                 "--add-dir", "/srv/cloud4tb/WORK/DEVELOPMENT",
                 "--add-dir", "/srv/appdata/0_SERVER/2_CONFIG",
                 "--add-dir", str(PASTES_DIR),
-                "-p", full_prompt,
+                *(["--conversation", resume['id']] if resume else []),
+                "-p", resume['prompt'] if resume else full_prompt + track,
             ]
             if selection and selection['engine'] == 'agy':
                 cmd.extend(MODELS.command_config(selection))
@@ -1494,6 +1548,10 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
                     ev_type = ev.get("event")
                     if ev_type == "init":
                         conv_id = str(ev.get("conversation_id") or "")
+                        if conv_id and job is not None and not plan.get('_workflow_internal'):
+                            with JOBS_LOCK:
+                                job['session'] = {'engine': 'agy', 'id': conv_id, 'cwd': work_cwd,
+                                                  'model_id': (selection or {}).get('id'), 'effort': (selection or {}).get('effort')}
                         _push_job_step(job, "⚡ Sessão iniciada · A inspecionar workspace e ferramentas…")
                     elif ev_type == "step_update":
                         provider_started_work = True
@@ -1508,6 +1566,9 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
                             if job is not None:
                                 with JOBS_LOCK:
                                     job["partial_text"] = "".join(partial_chunks).strip()
+                                    agy_todos = ACTIVITY_CHECKLIST(job["partial_text"])[0]
+                                    if agy_todos:
+                                        job['todos'] = agy_todos
                             _push_job_step(job, "✍️ A redigir resposta final…")
                     elif ev_type == "result":
                         res_obj = ev.get("result") or {}
@@ -1550,7 +1611,8 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
                 full_prompt += MODELS.readonly_claude_prompt(work_cwd)
             claude_bin = str(M.NODE_BIN / "claude") if (M.NODE_BIN / "claude").exists() else str(M.NPM_BIN / "claude")
             cmd = [
-                claude_bin, "-p", full_prompt,
+                claude_bin, "-p", resume['prompt'] if resume else full_prompt + track,
+                *(["--resume", resume['id']] if resume else []),
                 "--model", model,
                 "--output-format", "stream-json", "--verbose",
                 "--dangerously-skip-permissions",
@@ -1587,6 +1649,9 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
                 "--add-dir", str(PASTES_DIR),
                 "-C", work_cwd,
             ]
+            if resume:
+                # «exec resume» não aceita -s/-C/--add-dir: a pasta é a do processo e a sandbox vai por -c.
+                cmd = [codex_bin, "exec", "resume", "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="danger-full-access"']
             cmd.extend(["-m", codex_model])
             if plan.get('read_only'):
                 cmd.extend(['-c', 'approval_policy="never"'])
@@ -1594,7 +1659,7 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
                 cmd.extend(["-c", "model_reasoning_effort=" + json.dumps(selection["effort"])])
             for img in images:
                 cmd.extend(["-i", img])
-            cmd.extend(["--", full_prompt])
+            cmd.extend(["--", resume['id'], resume['prompt']] if resume else ["--", full_prompt + track])
             rc, out, err = run_cmd_capture(cmd, event_provider='codex')
             reply_text = out.strip()
             stderr_text = err.strip()
@@ -1757,6 +1822,7 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
     return {
         "rc": rc,
         "provider_rejection": provider_rejection,
+        "started_work": provider_started_work,
         "usage": measured_usage,
         "model_id": (selection or {}).get("id"),
         "effort": (selection or {}).get("effort"),
@@ -1821,6 +1887,8 @@ def start_async_chat_job(chat: dict, eng_key: str, full_prompt: str, user_text: 
             "effort": plan.get("effort"),
         },
         "proc": None,
+        "typical_s": typical_duration(cwd),
+        "todos": copy.deepcopy((plan.get('resume_session') or {}).get('todos') or []),
     }
     with JOBS_LOCK:
         ACTIVE_JOBS[job_key] = job
@@ -1830,11 +1898,12 @@ def start_async_chat_job(chat: dict, eng_key: str, full_prompt: str, user_text: 
         failed = False
         try:
             try:
-                if not plan.get('read_only') and WORKFLOW.needs_workflow(user_text, plan):
+                if not plan.get('read_only') and not plan.get('resume_session') and WORKFLOW.needs_workflow(user_text, plan):
                     res = RUNTIME.run_turn(sys.modules[__name__], eng_key, full_prompt, user_text, cwd, images, plan, proj_key, job)
                 else:
                     res = execute_agent_turn(eng_key, full_prompt, user_text, cwd, images, plan, folder_id=proj_key, job=job)
                 failed = res.get("rc", 0) != 0
+                plan.pop('resume_session', None)  # a porta de qualidade corre com o pedido inteiro, não com a orientação
             except Exception as exc:
                 failed = True
                 res = {"text": f"Falha na execução: {type(exc).__name__}: {exc}", "agent_used": job["agent_label"],
@@ -1852,6 +1921,8 @@ def start_async_chat_job(chat: dict, eng_key: str, full_prompt: str, user_text: 
                 message = {"role": "assistant", "text": res["text"], "agent_used": res["agent_used"],
                            "elapsed_s": res["elapsed_s"], "plan": res["plan"], "tools": res["tools"],
                            "ts": time.time(), "turn_id": task_id}
+                if job.get('todos'):
+                    message['todos'] = job['todos']
                 messages = latest_chat.setdefault("messages", [])
                 # Keep request/reply pairs in submission order even when workers finish out of order.
                 index = next((i+1 for i,m in enumerate(messages) if task_id and m.get("turn_id") == task_id and m.get("role") == "user"), len(messages))
@@ -2192,6 +2263,52 @@ def claude_auth_warning():
     return M.claude_login_warning()
 
 
+def _ago(ts):
+    s = max(0, time.time() - (ts or 0))
+    return f'{int(s // 86400)} d' if s >= 172800 else f'{int(s // 3600)} h' if s >= 5400 else f'{max(1, int(s // 60))} min'
+
+
+def estado_text():
+    """O que o Maestro está a fazer agora, em texto corrido: para o Hubert e para agentes que o consultam de fora."""
+    with TURN_QUEUE.lock:
+        tasks = [dict(t) for t in TURN_QUEUE.tasks]
+    title = lambda cid: str((load_chat(cid) or {}).get('title') or cid)
+    out = ['Maestro AI · estado em ' + time.strftime('%d/%m %H:%M'), '']
+    running = [t for t in tasks if t['status'] == 'running']
+    out.append(f'A CORRER AGORA: {len(running)}' if running else 'A CORRER AGORA: nada. Nenhum agente está a trabalhar neste momento.')
+    for t in running:
+        j = get_job_snapshot(t['chat_id']) or {}
+        todos = j.get('todos') or []
+        done = sum(x.get('status') == 'completed' for x in todos)
+        now = next((x['text'] for x in todos if x.get('status') == 'in_progress'), '')
+        typ = j.get('typical_s')
+        out.append(f"- «{title(t['chat_id'])}» · {j.get('agent_label', '?')} · há {_ago(time.time() - (j.get('elapsed_s') or 0))}" +
+                   (f' · tarefa {min(done + 1, len(todos))} de {len(todos)}' + (f' ({now})' if now else '') if todos else '') +
+                   (f' · nesta pasta costuma levar {typ[0] // 60}–{typ[1] // 60} min' if typ else ''))
+        out.append('  pedido: ' + ' '.join(str(t.get('text') or '').split())[:200])
+        out.append('  agora: ' + ' '.join(str(j.get('activity_detail') or j.get('current_step') or '').split())[:200])
+    waiting = [t for t in tasks if t['status'] == 'queued' and not (load_chat(t['chat_id']) or {}).get('archived')]
+    out += ['', f'EM ESPERA: {len(waiting)}' if waiting else 'EM ESPERA: nada em fila.']
+    for t in waiting:
+        out.append(f"- «{title(t['chat_id'])}» · há {_ago(t.get('ts'))} · motivo: {str(WHY.get(t.get('reason'), ('', t.get('reason')))[1]).format(n=Q.MAX_PARALLEL_AGENTS, engine='outro motor')}"
+                   f" · {' '.join(str(t.get('text') or '').split())[:140]}")
+    ended = sorted((t for t in tasks if t['status'] in ('done', 'stopped', 'interrupted') and t.get('started_at')),
+                   key=lambda t: t.get('started_at') or 0)[-5:][::-1]
+    out += ['', 'ÚLTIMOS TRABALHOS (o mais recente primeiro):']
+    label = {'done': 'concluído', 'stopped': 'parado por ti', 'interrupted': 'falhou'}
+    for t in ended:
+        chat = load_chat(t['chat_id']) or {}
+        reply = next((m for m in reversed(chat.get('messages', [])) if m.get('role') == 'assistant' and m.get('turn_id') == t['id']), {})
+        lines = [ln.strip(' #*`') for ln in str(reply.get('text') or '').splitlines() if ln.strip(' #*`')]
+        first = next((ln for ln in lines if len(ln) >= 30), lines[0] if lines else '')  # salta títulos como «Feito e verificado»
+        out.append(f"- «{chat.get('title') or t['chat_id']}» · {label[t['status']]} há {_ago(reply.get('ts') or t.get('started_at'))}")
+        out.append('  pedido: ' + ' '.join(str(t.get('text') or '').split())[:200])
+        if first:
+            out.append('  resultado: ' + first[:300])
+    out += ['', 'O Maestro só trabalha com pedidos na fila: um trabalho concluído não continua sozinho para o passo seguinte.']
+    return '\n'.join(out) + '\n'
+
+
 def thoughts_snapshot():
     with TURN_QUEUE.lock:
         tasks = [dict(t) for t in TURN_QUEUE.tasks]
@@ -2491,8 +2608,14 @@ def steer_prepare(body):
                 if request is not None:
                     request["plan"] = previous_plan
                     save_chat(previous_chat)
+    with JOBS_LOCK:
+        live = [j for j in ACTIVE_JOBS.values() if j.get('chat_id') == cid and j.get('status') == 'running']
+        # Só um agente simples tem uma sessão para retomar; um workflow recomeça pelo plano persistido.
+        session = dict(live[0]['session']) if len(live) == 1 and live[0].get('session') and not live[0].get('workflow') else None
+        if session:
+            session['todos'] = copy.deepcopy(live[0].get('todos') or [])
     stop_chat_job(cid, reason="steer")
-    return dict(body, steer=True, force=True, steer_note=note, steer_front=True)
+    return dict(body, steer=True, force=True, steer_note=note, steer_front=True, steer_session=session)
 
 
 def dispatch_turn(body):
@@ -2547,6 +2670,18 @@ def dispatch_turn(body):
         plan.update(exec_engine=eng_key,
                     exec_engine_name=M.ENGINE_DISPLAY.get(eng_key, eng_key),
                     engine_origin="user_choice")
+    session = body.get('steer_session') if is_steer else None
+    if session and session.get('id') and session.get('cwd') == (cwd if os.path.isdir(cwd) else str(HOME)) and not body.get('model_id'):
+        # Orientar como no Claude Code: o mesmo agente continua a mesma sessão, com tudo o que já leu e fez.
+        eng_key = session['engine']
+        plan.update(exec_engine=eng_key, exec_engine_name=M.ENGINE_DISPLAY.get(eng_key, eng_key), multi_agent=False,
+                    resume_session=dict(session, prompt=(
+                        '[🧭 ORIENTAÇÃO DO HUBERT A MEIO DO TRABALHO]: ' + user_text +
+                        '\n\nFoste interrompido para receberes esta orientação. O teu último comando pode ter ficado a meio: '
+                        'confirma o estado real antes de o repetir. Depois continua o trabalho de onde estavas, já com esta '
+                        'orientação, e termina com a resposta final completa do pedido inteiro (o que fizeste antes e depois).')))
+        if session.get('model_id'):
+            plan.update(model_id=session['model_id'], effort=session.get('effort'))
     full_prompt = build_conversation_prompt(chat, effective_user_text, images, plan)
 
     # Anexos de texto colados: o ficheiro já está em disco (PASTES_DIR).
@@ -2901,6 +3036,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(200, get_orchestration_snapshot(force))
         if u.path == "/api/orchestrator/thoughts":
             return self._reply(200, thoughts_snapshot())
+        if u.path == "/api/estado":
+            body = estado_text().encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/plain; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if u.path == "/api/status":
             with JOBS_LOCK:
                 jobs_copy = dict(ACTIVE_JOBS)
