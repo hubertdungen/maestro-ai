@@ -140,3 +140,11 @@ Limites conhecidos: a porta de qualidade continua a ler texto (regex PT), não o
 - `maestro_model_policy.ROUTING_TABLE` diz ao planeador que motor/esforço usar por tipo de tarefa (arquitetura → Opus high, frontend visual premium → Opus high, imagens/mockups → Codex `image_gen.imagegen`, QA visual → Opus high).
 - `QUALITY_RULES`/`guidance()`: regras por gatilho (visual, imagens, arquitetura, insatisfação) entram no planeador **e** em cada subtarefa, também no plano de reserva.
 - Causas corrigidas, medidas no workflow `2b44715b…`: o planeador escreveu `"haiku:haiku"` como motor e o plano inteiro caiu no esquema genérico (agora aceita `motor:modelo`); se o primeiro planeador falha tenta-se o segundo candidato; o papel `architecture` (só leitura) recebe esforço high em vez de herdar o `low` dos scouts.
+
+## Feedback ao vivo e orientação na mesma sessão (2026-12-14)
+
+- **Lista de tarefas**: os agentes escrevem `- [x] / - [>] / - [ ]` nas mensagens de progresso (`maestro_activity.checklist`); o cartão ao vivo mostra «Tarefas n/m» e a lista fica na resposta final. É texto porque o `claude -p` não expõe ferramenta de tarefas; o `todo_list` do Codex e o `TodoWrite` também são lidos.
+- **Orientar**: `steer_prepare` guarda a sessão do fornecedor (`session_id` do Claude, `thread_id` do Codex, `conversation_id` do Antigravity) e o turno seguinte retoma-a (`--resume`, `exec resume`, `--conversation`) só com a orientação. Se a retoma falhar antes de trabalhar, recomeça com o contexto da conversa. Workflows com vários nós continuam pelo plano persistido.
+- **Tempo típico**: `typical_duration(cwd)` dá o intervalo P25–P75 dos últimos 30 trabalhos concluídos na pasta. É medido, não é uma previsão.
+- **`GET /api/estado`**: texto corrido com o que corre agora, o que espera e os últimos resultados, para quem consulta o Maestro de fora.
+- Testar com uma instância à parte: desligar `start_hot_reload_watcher`, porque o `execv` volta a arrancar com o `HOME` real e a fila de produção.

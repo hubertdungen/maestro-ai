@@ -1037,6 +1037,16 @@ html[data-less-outlines] .live-work-bubble {
 .live-activity { margin: 3px 0 8px; min-width: 0; color: var(--muted); font: 0.69rem/1.6 var(--mono); }
 .live-activity[hidden] { display: none; }
 /* The latest public update stays visible; details reveal history on demand. */
+.live-todos { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-left: 2px solid var(--violet); border-radius: 10px; background: color-mix(in srgb, var(--card) 84%, var(--bg)); min-width: 0; }
+.live-todos[hidden] { display: none; }
+.live-todos > summary { cursor: pointer; color: var(--violet); font: .72rem/1.6 var(--mono); }
+.live-todos > summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: 4px; }
+.live-todos ol { list-style: none; margin: 6px 0 2px; padding: 0; font-size: .82rem; line-height: 1.55; }
+.live-todos li { display: flex; gap: 8px; overflow-wrap: anywhere; color: var(--muted); }
+.live-todos li[data-st="now"] { color: var(--text); font-weight: 600; }
+.live-todos li[data-st="done"] { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 55%, transparent); }
+.live-todos .todo-mark { flex: none; width: 1em; text-align: center; color: var(--cyan); text-decoration: none; }
+.msg-todos { margin-top: 0; }
 .live-progress { position: relative; isolation: isolate; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-left: 2px solid var(--cyan); background: color-mix(in srgb, var(--card) 84%, var(--bg)); border-radius: 10px; min-width: 0; transition: border-color .3s ease; }
 .live-progress[hidden] { display: none; }
 .live-progress::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit; box-shadow: 0 0 16px color-mix(in srgb, var(--cyan) 22%, transparent), inset 0 0 18px color-mix(in srgb, var(--violet) 9%, transparent); animation: progressBreath 3.6s ease-in-out infinite; }
@@ -2728,3 +2738,4 @@ html[data-less-outlines] :focus-visible { outline-width: 1px; }
   20%, 55% { box-shadow: 0 0 0 2px rgba(56, 189, 248, .8), 0 0 24px rgba(56, 189, 248, .3); }
 }
 @media (prefers-reduced-motion:reduce) { .turn.st-jump-flash .bubble { animation: none; outline: 2px solid rgba(56, 189, 248, .8); } }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
