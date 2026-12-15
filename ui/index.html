@@ -163,6 +163,7 @@ window.addEventListener("error", function (e) {
         <option value="fable">Claude Fable</option>
         <option value="codex">⚙️ Codex (gpt-6.1-sol)</option>
         <option value="deepseek">🔮 DeepSeek V3.2 (API)</option>
+        <option value="local">🖥 Local · Fixo</option>
       </select>
       <div class="header-spacer"></div>
       <button class="icon-pill-btn" id="btnHeaderSettings" title="Opções, Idioma, Cores & Instaladores">⚙️</button>
@@ -240,6 +241,10 @@ window.addEventListener("error", function (e) {
               <option value="1:1">Quadrado 1:1</option>
               <option value="16:9">Widescreen 16:9</option>
               <option value="9:16">Vertical 9:16 (Mobile)</option>
+            </select>
+            <select class="header-select" id="genSource" aria-label="Onde gerar a imagem">
+              <option value="local">🖥 PC fixo (ComfyUI)</option>
+              <option value="cloud">☁ Serviço online</option>
             </select>
             <button type="button" class="send-circle-btn" id="btnGenImage">🖼 Gerar Imagem AI</button>
             <button type="button" class="round-tool-btn magic" id="btnGenGif" style="height:35px">🎞 Gerar GIF Animado</button>

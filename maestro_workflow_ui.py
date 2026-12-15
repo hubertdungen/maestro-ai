@@ -100,7 +100,7 @@ JS = r"""
     effort.disabled=!levels.length;
     if (levels.indexOf(pref.effort)!==-1) effort.value=pref.effort;
     else if (entry && levels.indexOf(entry.default_effort)!==-1) effort.value=entry.default_effort;
-    note.textContent=entry ? [entry.note || entry.availability_note || '', entry.source ? ui('Fonte: ','Source: ')+entry.source : ''].filter(Boolean).join(' · ') : ui('O Maestro escolhe o modelo segundo a tarefa, os motores disponíveis e as quotas.','Maestro chooses a model using the task, available engines and quotas.');
+    note.textContent=entry ? [entry.note || entry.availability_note || '', entry.source ? ui('Fonte: ','Source: ')+entry.source : ''].filter(Boolean).join(' · ') : wfEngine()==='local' ? ui('Local automático: usa o Qwen 3.5 9B no PC fixo. Nada vai para a cloud.','Local automatic: uses Qwen 3.5 9B on the desktop PC. Nothing goes to the cloud.') : ui('O Maestro escolhe o modelo segundo a tarefa, os motores disponíveis e as quotas.','Maestro chooses a model using the task, available engines and quotas.');
     wfPaint();
   }
   function wfChips(host,sel,onPick){
@@ -137,11 +137,22 @@ JS = r"""
     workflowModels.filter(function(m){return key!=='auto' && wfFamily(m.engine)===wfFamily(key);}).forEach(function(m){
       var o=document.createElement('option');o.value=m.id;o.disabled=!m.available;o.textContent=(m.label || m.model || m.id)+(m.available?'':ui(' — indisponível / não confirmado',' — unavailable / unverified'));model.appendChild(o);
     });
-    model.disabled=key==='auto';
+    model.disabled=key==='auto';wfLocalStatus(key==='local');
     if (Array.prototype.some.call(model.options,function(o){return o.value===pref.model_id && !o.disabled;})) model.value=pref.model_id;
     wfFillEfforts();
     var list=document.getElementById('wfModelInventory');
     if (list) list.innerHTML=workflowModels.map(function(m){return '<li data-available="'+(!!m.available)+'"><strong>'+wfText(m.label || m.model || m.id)+'</strong> · '+wfText(m.engine)+'<br>'+wfText(m.available?ui('Configurável neste NAS','Configurable on this NAS'):ui('Indisponível / acesso por confirmar','Unavailable / access unverified'))+(m.note || m.availability_note ? ' · '+wfText(m.note || m.availability_note):'')+(m.efforts && m.efforts.length ? '<br>'+ui('Esforço: ','Effort: ')+wfText(m.efforts.join(', ')):'')+'</li>';}).join('');
+  }
+  function wfLocalStatus(show, next) {
+    var box=document.getElementById('wfLocalBox'); if(!box)return; box.hidden=!show; if(!show)return;
+    (next===undefined?api('/api/local/status'):api('/api/local/game',{on:next})).then(function(s){
+      var names={available:ui('Disponível','Available'),unavailable:ui('Ligado · indisponível','Online · unavailable'),offline:ui('Sem ligação','No connection')};
+      var seen=s.last_contact?ui('Último contacto: ','Last contact: ')+new Date(s.last_contact*1000).toLocaleTimeString():'';
+      document.getElementById('wfLocalState').textContent=[names[s.state]||s.state,s.reason,s.busy?ui('A trabalhar agora','Working now'):'',s.images?'':ui('Imagens: abre o Comfy Desktop no PC','Images: open Comfy Desktop on the PC'),seen].filter(Boolean).join(' · ');
+      var g=document.getElementById('wfGameMode');g.setAttribute('aria-pressed',String(!!s.game_mode));
+      g.onclick=function(){g.disabled=true;wfLocalStatus(true,!s.game_mode);};g.disabled=false;
+      if(next!==undefined)api('/api/models').then(function(r){workflowModels=Array.isArray(r.models)?r.models:[];wfRefreshModelControls();}).catch(function(){});
+    }).catch(function(){document.getElementById('wfLocalState').textContent=ui('Não foi possível ler o estado do PC fixo.','Could not read the PC status.');var g=document.getElementById('wfGameMode');if(g)g.disabled=false;});
   }
   function wfModelDialogMarkup() {
     return '<div class="wf-dialog-head"><h2 id="wfModelTitle">'+ui('Modelos e esforço','Models and effort')+'</h2><button type="button" id="wfModelClose" aria-label="'+ui('Fechar','Close')+'">×</button></div>'+
@@ -149,7 +160,7 @@ JS = r"""
       '<div class="wf-model-row"><label id="wfEngineLbl">'+ui('Motor','Engine')+'</label><div class="wf-chips" id="wfEngineChips" role="group" aria-labelledby="wfEngineLbl"></div><select id="wfEngineSelect" hidden></select></div>'+
       '<div class="wf-model-row"><label id="wfModelLbl">'+ui('Modelo','Model')+'</label><div class="wf-chips" id="wfModelChips" role="group" aria-labelledby="wfModelLbl"></div><select id="wfModelSelect" hidden></select></div>'+
       '<div class="wf-model-row"><label for="wfEffortRange">'+ui('Esforço de raciocínio','Reasoning effort')+' <b class="wf-effort-val" id="wfEffortVal"></b></label><input type="range" id="wfEffortRange" min="0" max="0" step="1"><div class="wf-ticks" id="wfEffortTicks"></div><select id="wfEffortSelect" hidden></select></div>'+
-      '<p class="wf-model-status" id="wfModelStatus" role="status"></p><details><summary>'+ui('Ver catálogo e disponibilidade','View catalog and availability')+'</summary><ul id="wfModelInventory" class="wf-model-list"></ul></details>';
+      '<p class="wf-model-status" id="wfModelStatus" role="status"></p><div id="wfLocalBox" hidden><p class="wf-model-status" id="wfLocalState" role="status"></p><button type="button" class="wf-pill" id="wfGameMode" aria-pressed="false">🎮 '+ui('Modo Jogo','Game mode')+'</button></div><details><summary>'+ui('Ver catálogo e disponibilidade','View catalog and availability')+'</summary><ul id="wfModelInventory" class="wf-model-list"></ul></details>';
   }
   function initWorkflowControls() {
     var mainEngine=document.getElementById('selEngine'), menu=document.getElementById('composerMenu');

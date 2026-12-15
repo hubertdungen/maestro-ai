@@ -137,7 +137,9 @@ window.maestroReplyPrompts = function(root) {
       timer = setTimeout(function(){ try { ctrl.abort(); } catch (e) {} }, path.indexOf("/api/media/generate-") === 0 ? 120000 : 20000);
     }
     return fetch(path, opts).then(function(r){
-      if (!r.ok) throw new Error("HTTP " + r.status + " em " + path);
+      if (!r.ok) return r.json().catch(function(){ return {}; }).then(function(d){
+        var err = new Error("HTTP " + r.status + " em " + path); err.detail = d && d.error; throw err;
+      });
       return r.json();
     }).then(function(data){
       if (timer) clearTimeout(timer);
@@ -822,8 +824,9 @@ function esc(s) {
     var btn = document.getElementById("btnGenImage");
     btn.disabled = true; btn.textContent = "⏳ A gerar HD…";
     feedback.setAttribute("role", "status");
-    feedback.textContent = "A gerar a imagem… pode demorar até 40 segundos.";
-    api("/api/media/generate-image", { prompt: p, aspect: document.getElementById("genAspect").value }).then(function(d){
+    var source = document.getElementById("genSource").value;
+    feedback.textContent = source === "local" ? "A gerar no PC fixo… a primeira imagem pode demorar mais de um minuto." : "A gerar a imagem… pode demorar até 40 segundos.";
+    api("/api/media/generate-image", { prompt: p, aspect: document.getElementById("genAspect").value, source: source }).then(function(d){
       if (d.error) throw new Error(d.error);
       state.galFilter = "all"; state.galSearch = ""; state.galPage = 1;
       loadGallery();
@@ -5207,7 +5210,7 @@ function esc(s) {
       alert(ui("Recupera a conversa do arquivo para continuar.", "Restore the conversation from the archive to continue.")); return;
     }
     docs = docs || [];
-    var prep = (state.autoEnhance && rawTxt.length > 3 && rawTxt.length < 220)
+    var prep = (state.autoEnhance && eng !== 'local' && rawTxt.length > 3 && rawTxt.length < 220)
       ? api("/api/enhance", { text: rawTxt, project: proj }).then(function(r){ return r.enhanced || rawTxt; }).catch(function(){ return rawTxt; })
       : Promise.resolve(rawTxt);
 
@@ -5248,7 +5251,7 @@ function esc(s) {
       state.pendingImages = imgs;
       state.pendingDocs = docs;
       renderAttachStrip(); persistDraft(true);
-      notifyUser("Maestro", ui("Não foi possível guardar o pedido. O texto foi reposto.", "Could not save the request. Your text was restored."));
+      notifyUser("Maestro", (error && error.detail ? error.detail + " " : "") + ui("Não foi possível guardar o pedido. O texto foi reposto.", "Could not save the request. Your text was restored."));
       if (state.currentChat) checkRunningJobForChat(state.currentChat.id);
     });
   }
@@ -6631,7 +6634,7 @@ function esc(s) {
     var engineButton = document.getElementById('btnComposerEngine');
     if (!engineButton) return;
     var engine = document.getElementById('selEngine').value || 'auto';
-    var names = {auto:'Auto',agy:'Antigravity',sonnet:'Sonnet',opus:'Opus',haiku:'Haiku',fable:'Fable',codex:'Codex',deepseek:'DeepSeek'};
+    var names = {auto:'Auto',agy:'Antigravity',sonnet:'Sonnet',opus:'Opus',haiku:'Haiku',fable:'Fable',codex:'Codex',deepseek:'DeepSeek',local:'Local'};
     var config = typeof selectedModelConfig === 'function' && workflowModelPrefs && workflowModels ? selectedModelConfig() : {};
     var label = (names[engine] || engine) + (config.effort ? ' · ' + config.effort : '');
     if (engineButton.dataset.label !== label) { engineButton.textContent = label + ' ⌄'; engineButton.dataset.label = label; }

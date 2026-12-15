@@ -55,6 +55,7 @@ import maestro_workflow_ui as WORKFLOW_UI
 import maestro_table as TABLE
 import maestro_organizer as ORGANIZER  # noqa: E402
 import maestro_image_notes as IMGNOTES
+import maestro_local as LOCAL
 from maestro_activity import ActivityStream, checklist as ACTIVITY_CHECKLIST
 
 CHATS_DIR = M.STATE_DIR / "chats"
@@ -549,7 +550,7 @@ def start_image_notes() -> None:
     claude_bin = str(M.NODE_BIN / "claude") if (M.NODE_BIN / "claude").exists() else str(M.NPM_BIN / "claude")
 
     def list_chats():
-        return [c for c in (load_chat(p.stem) for p in sorted(CHATS_DIR.glob("chat-*.json"))) if c]
+        return [c for c in (load_chat(p.stem) for p in sorted(CHATS_DIR.glob("chat-*.json"))) if c and not c.get("local_only")]
 
     def run():
         while True:
@@ -2072,6 +2073,7 @@ def enqueue_turn(body):
         chat = load_chat(cid) or create_chat(body.get('project') or 'nas', body.get('engine') or 'auto')
         if chat.get('archived'):
             raise ValueError('Recupera a conversa do arquivo antes de enviar pedidos.')
+        LOCAL.guard(chat, False)
         body = dict(body, id=chat['id'])
         dup = superseded_proposal(chat, str(body.get('text') or ''), TURN_QUEUE.tasks)
         if dup:
@@ -2382,7 +2384,7 @@ def schedule_turns_once():
                 TURN_QUEUE.update(task['id'], reason='dependency', blocked_by=None, waiting_on='__chat_order__')
             continue
         with JOBS_LOCK:
-            running = [dict(j) for j in ACTIVE_JOBS.values() if j.get('status') == 'running']
+            running = [dict(j) for j in ACTIVE_JOBS.values() if j.get('status') == 'running' and not j.get('local')]
         task['separate_project'] = bool(task.get('project') and task['project'] != 'nas' and running and all(j.get('project') and j['project'] != 'nas' and j['project'] != task['project'] for j in running))
         # Same project/chat may write concurrently when explicit file scopes do not overlap.
         conflict = 'red' if any(j.get('chat_id') == cid for j in running) else (
@@ -3029,7 +3031,11 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/efficiency":
             return self._reply(200, EFFICIENCY.snapshot())
         if u.path == "/api/models":
-            return self._reply(200, MODELS.catalog(quotas={"claude": M.get_claude_quota(), "codex": M.get_codex_quota(), "antigravity": M.get_antigravity_status(), "deepseek": M.get_deepseek_balance()}))
+            cat = MODELS.catalog(quotas={"claude": M.get_claude_quota(), "codex": M.get_codex_quota(), "antigravity": M.get_antigravity_status(), "deepseek": M.get_deepseek_balance()})
+            cat["models"] += LOCAL.entries()  # só para escolha manual: o orquestrador usa MODELS.catalog()
+            return self._reply(200, cat)
+        if u.path == "/api/local/status":
+            return self._reply(200, LOCAL.status())
         if u.path == "/api/orchestration":
             qs = parse_qs(u.query)
             force = str((qs.get("refresh") or ["0"])[0]).lower() in ("1", "true", "yes")
@@ -3209,6 +3215,11 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path == "/api/media/generate-image":
             try:
+                if body.get("source") == "local":
+                    try:
+                        return self._reply(200, F.generate_local_image(LOCAL, str(body.get("prompt") or ""), str(body.get("aspect") or "1:1")))
+                    except (ValueError, RuntimeError, OSError) as exc:
+                        return self._reply(200, {"error": str(exc)})
                 return self._reply(200, F.generate_ai_image(str(body.get("prompt") or "Maestro AI"), str(body.get("aspect") or "1:1")))
             except Exception:
                 return self._reply(200, {"error": "O serviço de imagens falhou. Tenta novamente dentro de instantes."})
@@ -3413,8 +3424,13 @@ class Handler(BaseHTTPRequestHandler):
                     TURN_QUEUE.update(task['id'], status='queued', reason='evaluating', gave_up=False, auto_retries=0, failed_engines=[], failure_notes=[], error=None, limits_sig=None, auto_heals=0)
             return self._reply(200, {"ok": True})
 
+        if u.path == "/api/local/game":
+            return self._reply(200, LOCAL.set_game_mode(bool(body.get("on"))))
+
         if u.path == "/api/chat/send":
             try:
+                if LOCAL.wants(body):
+                    return self._reply(200, LOCAL.send(sys.modules[__name__], body))
                 if body.get("steer"):
                     body = steer_prepare(body)
                 return self._reply(200, enqueue_turn(body))
