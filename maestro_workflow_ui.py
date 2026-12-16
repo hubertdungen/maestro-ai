@@ -62,6 +62,8 @@ CSS = r"""
 .wf-model-dialog input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent;cursor:pointer;--p:0%}.wf-model-dialog input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--accent,#ec4899) var(--p),#64748b55 var(--p))}.wf-model-dialog input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:#64748b55}.wf-model-dialog input[type=range]::-moz-range-progress{height:6px;border-radius:3px;background:var(--accent,#ec4899)}.wf-model-dialog input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-8px;border-radius:50%;background:#fff;border:3px solid var(--accent,#ec4899);box-shadow:0 2px 8px #0008}.wf-model-dialog input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid var(--accent,#ec4899)}.wf-model-dialog input[type=range]:disabled{opacity:.35;cursor:not-allowed}
 .wf-ticks{display:flex;justify-content:space-between;font-size:11px;color:var(--muted,#94a3b8)}.wf-ticks span{cursor:pointer;padding:2px 0}.wf-ticks .on{color:var(--text,#fff);font-weight:700}.wf-effort-val{color:var(--accent,#ec4899);margin-left:6px}
 .wf-model-dialog>.wf-dialog-head button{border:0;border-radius:50%;width:34px;height:34px;min-width:34px;min-height:34px;padding:0;font-size:18px;line-height:1;background:var(--card,#182133);color:var(--muted,#94a3b8);cursor:pointer;transition:background .15s,color .15s,transform .15s}.wf-model-dialog>.wf-dialog-head button:hover{background:var(--card-hover,#192746);color:var(--text,#fff)}@media(hover:hover){.wf-model-dialog>.wf-dialog-head button:hover{transform:rotate(90deg)}}
+.bot-dialog h3{font-size:14px;margin:18px 0 8px}.bot-dialog label{display:block;font-size:12px;color:var(--muted,#94a3b8);margin:10px 0 4px}.bot-dialog input[type=text],.bot-dialog textarea,.bot-dialog select{box-sizing:border-box;width:100%;padding:9px 11px;border-radius:10px;border:1px solid #64748b55;background:var(--card,#182133);color:inherit;font:inherit;font-size:14px}.bot-dialog textarea{min-height:84px;resize:vertical}
+.bot-dialog .bot-row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #64748b33;font-size:13px}.bot-dialog .bot-row span{flex:1;min-width:0;overflow-wrap:anywhere}.bot-dialog .bot-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.bot-dialog label.bot-check{display:flex;align-items:center;gap:8px;font-size:13px;color:inherit}.bot-dialog .bot-hint{font-size:12px;color:var(--muted,#94a3b8);margin:6px 0}.bot-dialog #botMsg{min-height:18px;font-size:13px;color:var(--accent,#ec4899)}
 @media(max-width:640px){.wf-panel{padding:11px}.wf-nodes{grid-template-columns:1fr}.wf-model-dialog{padding:16px}.wf-node-title{flex-wrap:wrap}}
 """
 
@@ -165,6 +167,7 @@ JS = r"""
   function initWorkflowControls() {
     var mainEngine=document.getElementById('selEngine'), menu=document.getElementById('composerMenu');
     if (!mainEngine || !menu || document.getElementById('wfModelButton')) return;
+    initBots();
     var button=document.createElement('button');button.type='button';button.id='wfModelButton';button.className='round-tool-btn';button.innerHTML=dualIco('models','🧠')+'<span>'+ui('Modelos e esforço','Models and effort')+'</span>';button.setAttribute('aria-haspopup','dialog');
     button.hidden=true;document.body.appendChild(button);
     var dialog=document.createElement('dialog');dialog.className='wf-model-dialog';dialog.id='wfModelDialog';dialog.setAttribute('aria-labelledby','wfModelTitle');document.body.appendChild(dialog);
@@ -185,6 +188,79 @@ JS = r"""
     dialog.addEventListener('click',function(e){if(e.target===dialog){var r=dialog.getBoundingClientRect();if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)dialog.close();}});
     mainEngine.addEventListener('change',wfRefreshModelControls);
     api('/api/models').then(function(response){workflowModels=Array.isArray(response.models)?response.models:[];wfRefreshModelControls();}).catch(function(){workflowModels=[];var note=document.getElementById('wfModelStatus');if(note)note.textContent=ui('Catálogo indisponível. Mantém-se a seleção predefinida do motor.','Catalog unavailable. The engine default remains selected.');});
+  }
+  var botData={assistants:[],memories:[]};
+  function botCurrent(){var c=state.currentChat;return c && botData.assistants.find(function(a){return a.id===c.assistant_id;});}
+  function syncBotChip(){
+    var chip=document.getElementById('btnComposerBot');if(!chip)return;
+    var c=state.currentChat||{},bot=botCurrent();chip.hidden=document.getElementById('selEngine').value!=='local';
+    chip.textContent='🤖'+(innerWidth>760?' '+(bot?bot.name:'Chatbot'):bot?' ✓':'')+(c.local_memory?' · 🧠':'');
+    chip.setAttribute('aria-label',ui('Chatbots e memória: ','Chatbots and memory: ')+(bot?bot.name:ui('nenhum','none'))+', '+(c.local_memory?ui('memória ligada','memory on'):ui('memória desligada','memory off')));
+  }
+  function botLoad(){return api('/api/local/assistants').then(function(d){botData=d;syncBotChip();return d;});}
+  function botError(e){var m=document.getElementById('botMsg');if(m)m.textContent=e.detail||ui('Não foi possível guardar. Tenta de novo.','Could not save. Try again.');}
+  // Uma conversa cloud nunca passa a local: nesse caso abre-se uma conversa nova.
+  function botApply(change){
+    var c=state.currentChat, fresh=!c||c.archived||((c.messages||[]).length&&!c.local_only);
+    var ready=fresh?api('/api/chat/new',{project:(c&&c.project)||'nas',engine:'local'}).then(function(d){return openChat(d.chat.id);}):Promise.resolve();
+    return ready.then(function(){return api('/api/local/chat',Object.assign({id:state.currentChat.id},change));}).then(function(d){
+      if(state.currentChat&&state.currentChat.id===d.chat.id){state.currentChat.assistant_id=d.chat.assistant_id;state.currentChat.local_memory=d.chat.local_memory;state.currentChat.engine='local';}
+      var s=document.getElementById('selEngine');s.value='local';s.dispatchEvent(new Event('change',{bubbles:true}));
+      if(fresh)refreshChats();botPaint();
+      document.getElementById('botMsg').textContent=fresh?ui('Abri uma conversa local nova.','Opened a new local chat.'):'';
+    }).catch(botError);
+  }
+  function botButton(text,run,pressed){var b=document.createElement('button');b.type='button';b.className='wf-pill';b.textContent=text;if(pressed!==undefined)b.setAttribute('aria-pressed',String(pressed));b.onclick=run;return b;}
+  function botPaint(){
+    var c=state.currentChat||{},local=!(c.messages||[]).length||c.local_only,bot=local&&botCurrent(),chips=document.getElementById('botChips');if(!chips)return;
+    chips.replaceChildren(botButton(ui('Sem chatbot','No chatbot'),function(){botApply({assistant_id:''});},!bot));
+    botData.assistants.forEach(function(a){chips.appendChild(botButton(a.name,function(){botApply({assistant_id:a.id});},bot===a));});
+    var on=!!(local&&c.local_memory);document.getElementById('botMemoryToggle').replaceChildren(botButton(on?ui('🧠 Memória ligada','🧠 Memory on'):ui('🧠 Memória desligada','🧠 Memory off'),function(){botApply({memory:!on});},on));
+    var edit=document.getElementById('botEdit');edit.replaceChildren();
+    botData.assistants.forEach(function(a){var r=document.createElement('div'),n=document.createElement('span');r.className='bot-row';n.textContent=a.name;r.append(n,botButton(ui('Editar','Edit'),function(){botForm(a);}));edit.appendChild(r);});
+    var mem=document.getElementById('botMemories');mem.replaceChildren();
+    botData.memories.forEach(function(m){var r=document.createElement('div'),n=document.createElement('span');r.className='bot-row';n.textContent=m.text;
+      r.append(n,botButton(m.on?ui('Ativa','Active'):ui('Pausada','Paused'),function(){botPost('/api/local/memory/save',{id:m.id,text:m.text,on:!m.on});},m.on),
+        botButton(ui('Apagar','Delete'),function(){if(confirm(ui('Apagar esta memória?','Delete this memory?')))botPost('/api/local/assistants/delete',{kind:'memories',id:m.id});}));mem.appendChild(r);});
+    if(!botData.memories.length)mem.textContent=ui('Ainda não guardaste nada.','Nothing saved yet.');
+    syncBotChip();
+  }
+  function botPost(path,body){return api(path,body).then(function(d){botData=d;document.getElementById('botMsg').textContent='';botPaint();return d;}).catch(function(e){botError(e);throw e;});}
+  function botForm(a){
+    var f=document.getElementById('botForm');f.hidden=false;f.dataset.id=a?a.id:'';a=a||{};
+    ['name','system','examples'].forEach(function(k){f.elements[k].value=a[k]||'';});f.elements.memory.checked=!!a.memory;
+    var s=f.elements.model_id;s.replaceChildren(new Option(ui('Automático (Qwen 3.5 9B)','Automatic (Qwen 3.5 9B)'),''));
+    workflowModels.filter(function(m){return m.engine==='local';}).forEach(function(m){s.appendChild(new Option(m.label,m.id));});
+    if(a.model_id&&!Array.prototype.some.call(s.options,function(o){return o.value===a.model_id;}))s.appendChild(new Option(a.model_id.slice(6),a.model_id));
+    s.value=a.model_id||'';document.getElementById('botDelete').hidden=!a.id;f.elements.name.focus();
+  }
+  function openBots(){
+    var d=document.getElementById('botDialog');
+    d.innerHTML='<div class="wf-dialog-head"><h2 id="botTitle">'+ui('Chatbots e memória','Chatbots and memory')+'</h2><button type="button" id="botClose" aria-label="'+ui('Fechar','Close')+'">×</button></div>'+
+      '<p class="bot-hint">'+ui('Só funcionam com os modelos do PC fixo. Nada disto vai para a cloud.','They only work with the desktop PC models. None of this goes to the cloud.')+'</p>'+
+      '<h3>'+ui('Nesta conversa','In this chat')+'</h3><div class="wf-chips" id="botChips"></div><div class="bot-actions" id="botMemoryToggle"></div><p id="botMsg" role="status"></p>'+
+      '<h3>'+ui('Os teus chatbots','Your chatbots')+'</h3><div id="botEdit"></div><div class="bot-actions"><button type="button" class="wf-pill" id="botNew">'+ui('Criar chatbot','Create chatbot')+'</button></div>'+
+      '<form id="botForm" hidden><label for="botName">'+ui('Nome','Name')+'</label><input type="text" id="botName" name="name" maxlength="40" required>'+
+      '<label for="botSystem">'+ui('Instruções (pré-texto)','Instructions (pre-text)')+'</label><textarea id="botSystem" name="system" maxlength="4000" required placeholder="'+ui('Ex.: És o meu editor. Corrige o português sem mudar a minha voz.','E.g. You are my editor.')+'"></textarea>'+
+      '<label for="botExamples">'+ui('Exemplos do tom ou formato (opcional)','Tone or format examples (optional)')+'</label><textarea id="botExamples" name="examples" maxlength="3000"></textarea>'+
+      '<label for="botModel">'+ui('Modelo','Model')+'</label><select id="botModel" name="model_id"></select>'+
+      '<label class="bot-check"><input type="checkbox" name="memory"> '+ui('Começar com a memória ligada','Start with memory on')+'</label>'+
+      '<div class="bot-actions"><button type="submit" class="wf-pill" aria-pressed="true">'+ui('Guardar chatbot','Save chatbot')+'</button><button type="button" class="wf-pill" id="botDelete">'+ui('Apagar chatbot','Delete chatbot')+'</button></div></form>'+
+      '<h3>'+ui('Memória','Memory')+'</h3><p class="bot-hint">'+ui('Factos que queres que os modelos saibam nas conversas com a memória ligada. Só entra aqui o que tu escreveres.','Facts the models should know in chats with memory on. Only what you write goes here.')+'</p><div id="botMemories"></div>'+
+      '<form id="memForm"><label for="memText">'+ui('Nova memória','New memory')+'</label><input type="text" id="memText" maxlength="500" required><div class="bot-actions"><button type="submit" class="wf-pill">'+ui('Guardar memória','Save memory')+'</button></div></form>';
+    document.getElementById('composerMenu').hidden=true;document.getElementById('btnComposerMore').setAttribute('aria-expanded','false');
+    document.getElementById('botClose').onclick=function(){d.close();};document.getElementById('botNew').onclick=function(){botForm();};
+    var f=document.getElementById('botForm');
+    f.onsubmit=function(e){e.preventDefault();botPost('/api/local/assistant/save',{id:f.dataset.id,name:f.elements.name.value,system:f.elements.system.value,examples:f.elements.examples.value,model_id:f.elements.model_id.value,memory:f.elements.memory.checked}).then(function(){f.hidden=true;document.getElementById('botMsg').textContent=ui('Chatbot guardado. Escolhe-o em «Nesta conversa».','Chatbot saved. Pick it under “In this chat”.');}).catch(function(){});};
+    document.getElementById('botDelete').onclick=function(){if(confirm(ui('Apagar este chatbot?','Delete this chatbot?')))botPost('/api/local/assistants/delete',{kind:'assistants',id:f.dataset.id}).then(function(){f.hidden=true;}).catch(function(){});};
+    document.getElementById('memForm').onsubmit=function(e){e.preventDefault();var t=document.getElementById('memText');botPost('/api/local/memory/save',{text:t.value}).then(function(){t.value='';}).catch(function(){});};
+    botPaint();d.showModal();botLoad().then(botPaint).catch(botError);
+  }
+  function initBots(){
+    if(document.getElementById('botDialog')||!document.getElementById('btnAssistants'))return;
+    var d=document.createElement('dialog');d.className='wf-model-dialog bot-dialog';d.id='botDialog';d.setAttribute('aria-labelledby','botTitle');document.body.appendChild(d);
+    document.getElementById('btnAssistants').onclick=openBots;document.getElementById('btnComposerBot').onclick=openBots;
+    botLoad().catch(function(){});
   }
   function renderWorkflow(wf, turnId) {
     if (!wf || !Array.isArray(wf.nodes) || !wf.nodes.length) return '';

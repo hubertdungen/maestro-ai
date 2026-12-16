@@ -3034,6 +3034,8 @@ class Handler(BaseHTTPRequestHandler):
             cat = MODELS.catalog(quotas={"claude": M.get_claude_quota(), "codex": M.get_codex_quota(), "antigravity": M.get_antigravity_status(), "deepseek": M.get_deepseek_balance()})
             cat["models"] += LOCAL.entries()  # só para escolha manual: o orquestrador usa MODELS.catalog()
             return self._reply(200, cat)
+        if u.path == "/api/local/assistants":
+            return self._reply(200, LOCAL.A.load())
         if u.path == "/api/local/status":
             return self._reply(200, LOCAL.status())
         if u.path == "/api/orchestration":
@@ -3215,9 +3217,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path == "/api/media/generate-image":
             try:
-                if body.get("source") == "local":
+                if str(body.get("source") or "").startswith("local"):
                     try:
-                        return self._reply(200, F.generate_local_image(LOCAL, str(body.get("prompt") or ""), str(body.get("aspect") or "1:1")))
+                        return self._reply(200, F.generate_local_image(LOCAL, str(body.get("prompt") or ""), str(body.get("aspect") or "1:1"),
+                                                                     str(body["source"]).partition(":")[2] or "sdxl"))
                     except (ValueError, RuntimeError, OSError) as exc:
                         return self._reply(200, {"error": str(exc)})
                 return self._reply(200, F.generate_ai_image(str(body.get("prompt") or "Maestro AI"), str(body.get("aspect") or "1:1")))
@@ -3424,6 +3427,18 @@ class Handler(BaseHTTPRequestHandler):
                     TURN_QUEUE.update(task['id'], status='queued', reason='evaluating', gave_up=False, auto_retries=0, failed_engines=[], failure_notes=[], error=None, limits_sig=None, auto_heals=0)
             return self._reply(200, {"ok": True})
 
+        if u.path.startswith("/api/local/") and u.path != "/api/local/game":
+            try:
+                if u.path == "/api/local/assistant/save":
+                    return self._reply(200, LOCAL.A.save_assistant(body))
+                if u.path == "/api/local/memory/save":
+                    return self._reply(200, LOCAL.A.save_memory(body))
+                if u.path == "/api/local/assistants/delete":
+                    return self._reply(200, LOCAL.A.delete(str(body.get("kind") or ""), str(body.get("id") or "")))
+                if u.path == "/api/local/chat":
+                    return self._reply(200, {"chat": LOCAL.A.configure_chat(sys.modules[__name__], body)})
+            except ValueError as exc:
+                return self._reply(400, {"error": str(exc)})
         if u.path == "/api/local/game":
             return self._reply(200, LOCAL.set_game_mode(bool(body.get("on"))))
 

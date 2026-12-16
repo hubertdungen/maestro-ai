@@ -206,6 +206,7 @@ window.addEventListener("error", function (e) {
               <button type="button" class="round-tool-btn" id="btnAttach" data-tip="📷 Anexar Imagem|Adiciona imagens/screenshots ao pedido (também funciona com Ctrl+V direto).">📷 Imagem</button>
               <button type="button" class="round-tool-btn" id="btnVoice" data-tip="🎤 Ditado por Voz|Fala em português (pt-PT) para preencher o pedido mãos-livres.">🎤 Voz</button>
               <button type="button" class="round-tool-btn magic" id="btnEnhance" data-tip="✨ Melhorar Prompt|Enriquece o teu texto com contexto técnico da pasta/projeto atual.">✨ Melhorar</button>
+              <button type="button" class="round-tool-btn" id="btnAssistants">🤖 Chatbots e memória</button>
                 <div class="composer-menu-heading" data-chat-label="2">Preferências e ações</div>
               <button type="button" class="round-tool-btn" id="btnAutoEnhance" data-tip="Auto-✨ Ao Enviar|Melhora automaticamente pedidos curtos sempre que clicas em Enviar.">Melhorar ao enviar: Não</button>
               <button type="button" class="round-tool-btn" id="btnChatStyle" data-tip="Aspecto do chat|Auto deteta se a conversa é técnica (terminal/código) ou trivial e adapta a apresentação. Clica para forçar: Auto → ⌘ Código → 📖 Prosa.">⌘ Auto</button>
@@ -214,6 +215,7 @@ window.addEventListener("error", function (e) {
             </div>
             <div class="composer-primary">
               <button type="button" class="composer-chip" id="btnComposerEngine" aria-haspopup="dialog" aria-expanded="false" aria-controls="composerEnginePanel">Auto <span aria-hidden="true">⌄</span></button>
+              <button type="button" class="composer-chip" id="btnComposerBot" aria-haspopup="dialog" hidden>🤖</button>
               <button type="button" class="composer-chip" id="btnComposerMode" aria-haspopup="dialog" aria-expanded="false" aria-controls="composerModePanel">Fila <span aria-hidden="true">⌄</span></button>
               <button type="button" class="composer-quota" id="btnComposerQuota" aria-label="Quotas e tokens" aria-haspopup="dialog" aria-expanded="false" aria-controls="composerQuotaPanel"><span class="quota-orbit" aria-hidden="true"></span></button>
               <button type="button" class="round-tool-btn" id="btnStopJob" hidden aria-label="Parar tarefa" title="Parar tarefa" style="border-color:rgba(248,113,113,.45);background:rgba(248,113,113,.12);color:#fecaca">■</button>
@@ -243,7 +245,8 @@ window.addEventListener("error", function (e) {
               <option value="9:16">Vertical 9:16 (Mobile)</option>
             </select>
             <select class="header-select" id="genSource" aria-label="Onde gerar a imagem">
-              <option value="local">🖥 PC fixo (ComfyUI)</option>
+              <option value="local">🖥 PC fixo · SDXL (mais rápido)</option>
+              <option value="local:zimage">🖥 PC fixo · Z-Image (segue melhor o pedido)</option>
               <option value="cloud">☁ Serviço online</option>
             </select>
             <button type="button" class="send-circle-btn" id="btnGenImage">🖼 Gerar Imagem AI</button>

@@ -134,7 +134,7 @@ window.maestroReplyPrompts = function(root) {
     var timer = null;
     if (ctrl) {
       opts.signal = ctrl.signal;
-      timer = setTimeout(function(){ try { ctrl.abort(); } catch (e) {} }, path.indexOf("/api/media/generate-") === 0 ? 120000 : 20000);
+      timer = setTimeout(function(){ try { ctrl.abort(); } catch (e) {} }, path.indexOf("/api/media/generate-") === 0 ? (String(body && body.source).indexOf("local") === 0 ? 460000 : 120000) : 20000);
     }
     return fetch(path, opts).then(function(r){
       if (!r.ok) return r.json().catch(function(){ return {}; }).then(function(d){
@@ -825,7 +825,7 @@ function esc(s) {
     btn.disabled = true; btn.textContent = "⏳ A gerar HD…";
     feedback.setAttribute("role", "status");
     var source = document.getElementById("genSource").value;
-    feedback.textContent = source === "local" ? "A gerar no PC fixo… a primeira imagem pode demorar mais de um minuto." : "A gerar a imagem… pode demorar até 40 segundos.";
+    feedback.textContent = source === "local:zimage" ? "A gerar no PC fixo com o Z-Image… pode demorar alguns minutos." : source === "local" ? "A gerar no PC fixo… pode demorar mais de um minuto." : "A gerar a imagem… pode demorar até 40 segundos.";
     api("/api/media/generate-image", { prompt: p, aspect: document.getElementById("genAspect").value, source: source }).then(function(d){
       if (d.error) throw new Error(d.error);
       state.galFilter = "all"; state.galSearch = ""; state.galPage = 1;
@@ -4315,6 +4315,7 @@ function esc(s) {
         persistLastChat(d.chat.id);
         restoreDraft();
         updateComposerPlaceholder();
+        syncComposerControls();
       }
     });
   }
@@ -4337,6 +4338,7 @@ function esc(s) {
       persistLastChat(d.chat.id);
       restoreDraft();
       syncComposerBusyUI();
+      syncComposerControls();
       closeMobileDrawers();
     });
   }
@@ -6638,6 +6640,7 @@ function esc(s) {
     var config = typeof selectedModelConfig === 'function' && workflowModelPrefs && workflowModels ? selectedModelConfig() : {};
     var label = (names[engine] || engine) + (config.effort ? ' · ' + config.effort : '');
     if (engineButton.dataset.label !== label) { engineButton.textContent = label + ' ⌄'; engineButton.dataset.label = label; }
+    syncBotChip();
     engineButton.setAttribute('data-tip', ui('Motor e esforço|Escolhe quem executa o próximo pedido e o esforço de raciocínio.', 'Engine and effort|Choose who runs the next request and the reasoning effort.'));
     document.getElementById('btnComposerMode').textContent = (state.busyMode === 'steer' ? ui('Orientar', 'Steer') : state.busyMode === 'append' ? ui('Juntar', 'Append') : ui('Fila', 'Queue')) + ' ⌄';
     document.getElementById('btnComposerMode').setAttribute('data-tip', ui('Durante a execução|Escolhe entre guardar o próximo pedido na fila ou orientar a tarefa em curso. Não altera permissões.', 'While running|Choose whether to queue the next request or steer the running task. Does not change permissions.'));

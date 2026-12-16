@@ -21,6 +21,8 @@ import time
 import urllib.parse
 import uuid
 
+import maestro_assistants as A
+
 HOME = pathlib.Path.home()
 SSH_HOST = os.environ.get('MAESTRO_LOCAL_SSH', 'desktop')
 GAME_FLAG = HOME / '.local' / 'state' / 'maestro' / 'local-game-mode'
@@ -211,7 +213,9 @@ def wants(body):
 
 def label(name):
     pretty = {'qwen3.5:9b': 'Qwen 3.5 9B', 'qwen3.5:4b': 'Qwen 3.5 4B (rápido)', 'qwen2.5-coder:7b': 'Qwen 2.5 Coder 7B'}
-    return (pretty.get(name) or ('Qwen 4 35B (lento)' if name.startswith('qwen4') else name)) + ' · Fixo'
+    base = re.sub(r'-ablit\w+', '', name.split('/')[-1].lower())
+    nice = pretty.get(base) or ('Qwen 4 35B (lento)' if base.startswith('qwen4') else name)
+    return nice + (' · abliterated' if 'ablit' in name.lower() and nice != name else '') + ' · Fixo'
 
 
 def entries():
@@ -253,9 +257,9 @@ def _b64(path):
     return base64.b64encode(pathlib.Path(path).read_bytes()).decode()
 
 
-def build_messages(history, text, images):
+def build_messages(history, text, images, extra=''):
     """Mensagens mais recentes que cabem no contexto; só as imagens do pedido atual seguem."""
-    kept, used = [], len(text)
+    kept, used = [], len(text) + len(extra)
     for m in reversed(history):
         content = str(m.get('text') or '')
         if m.get('role') not in ('user', 'assistant') or not content or m.get('local_error'):
@@ -267,7 +271,7 @@ def build_messages(history, text, images):
     current = {'role': 'user', 'content': text}
     if images:
         current['images'] = [_b64(p) for p in images]
-    return [{'role': 'system', 'content': SYSTEM}] + kept[::-1] + [current]
+    return [{'role': 'system', 'content': SYSTEM + ('\n\n' + extra if extra else '')}] + kept[::-1] + [current]
 
 
 def stream_chat(model, messages, think, on_text, stopped):
@@ -322,9 +326,14 @@ def send(W, body):
                          'chars': os.path.getsize(path)})
     prompt = (text or 'Descreve a imagem anexada.') + ''.join(
         f"\n\n--- {d['name']}\n" + pathlib.Path(d['path']).read_text(encoding='utf-8', errors='replace') for d in docs)
-    if len(prompt) > HISTORY_CHARS:
-        raise ValueError(f'Texto demasiado longo para o modelo local ({len(prompt)} caracteres; máximo {HISTORY_CHARS}).')
-    model = pick(str(body.get('model_id') or ''), bool(images))
+    target = W.load_chat(str(body.get('id') or ''))
+    bot = A.of_chat(target)
+    extra, memories = A.extra_system(target)
+    room = HISTORY_CHARS - len(extra)
+    if len(prompt) > room:
+        raise ValueError(f'Texto demasiado longo para o modelo local ({len(prompt)} caracteres; máximo {room}).')
+    # O modelo do chatbot manda; sem ele, vale a escolha feita à mão.
+    model = pick((bot or {}).get('model_id') or str(body.get('model_id') or ''), bool(images))
     think = body.get('effort') == 'raciocínio'
     turn = str(body.get('request_id') or uuid.uuid4().hex)
 
@@ -353,7 +362,7 @@ def send(W, body):
            'maestro_label': '', 'engine_origin': 'user_choice', 'steps': [], 'partial_text': '', 'last_line': '',
            'current_step': 'A aguardar a placa gráfica…' if GPU.locked() else 'A carregar o modelo no PC fixo…',
            'last_output_ts': time.time(), 'out_bytes': 0, 'proc': None, 'todos': [], 'local': True,
-           'plan': {'domain': 'Conversa local', 'dimension': 'Direto', 'multi_agent': False, 'agents': [name], 'read_only': True,
+           'plan': {'domain': 'Chatbot ' + bot['name'] if bot else 'Conversa local', 'dimension': 'Direto', 'multi_agent': False, 'agents': [name], 'read_only': True,
                     'exec_engine': 'local', 'exec_engine_name': name, 'engine_origin': 'user_choice', 'write_paths': [],
                     'model_id': 'local:' + model['name'], 'effort': 'raciocínio' if think else 'direto'}}
     with W.JOBS_LOCK:
@@ -375,7 +384,7 @@ def send(W, body):
                 if game_mode():
                     raise Unavailable('O Modo Jogo foi ligado antes de este pedido começar.')
                 job['current_step'] = 'A carregar o modelo no PC fixo…'
-                reply, metrics = stream_chat(model, build_messages(history, prompt, images), think, on_text, stopped)
+                reply, metrics = stream_chat(model, build_messages(history, prompt, images, extra), think, on_text, stopped)
                 if metrics.get('done_reason') == 'length':
                     reply += '\n\n_(Resposta cortada: chegou ao limite de contexto do modelo local.)_'
         except Exception as exc:
@@ -388,7 +397,7 @@ def send(W, body):
             tokens, dur = metrics.get('eval_count'), metrics.get('eval_duration')
             message = {'role': 'assistant', 'text': reply.strip(), 'agent_used': name, 'elapsed_s': round(time.time() - job['t0'], 1),
                        'plan': job['plan'], 'tools': [], 'ts': time.time(), 'turn_id': turn,
-                       'local_metrics': {'tokens': tokens, 'tokens_s': round(tokens / dur * 1e9, 1) if tokens and dur else None}}
+                       'local_metrics': {'tokens': tokens, 'tokens_s': round(tokens / dur * 1e9, 1) if tokens and dur else None, 'memories': len(memories)}}
             if failed:
                 message['local_error'] = True
             try:
@@ -424,9 +433,26 @@ def _node(kind, **inputs):
     return {'class_type': kind, 'inputs': inputs}
 
 
-def workflow(prompt, aspect, seed):
-    """Único workflow aprovado: SDXL Base, só com nós de origem do ComfyUI."""
+IMAGE_MODELS = {'sdxl': 'SDXL Base 1.0', 'zimage': 'Z-Image-Turbo INT8'}
+
+
+def workflow(prompt, aspect, seed, model='sdxl'):
+    """Os dois workflows aprovados, só com nós de origem do ComfyUI."""
     w, h = SIZES.get(aspect, SIZES['1:1'])
+    if model == 'zimage':
+        return {
+            '1': _node('UNETLoader', unet_name='z_image_turbo_int8_convrot.safetensors', weight_dtype='default'),
+            '8': _node('CLIPLoader', clip_name='qwen_3_4b_fp8_mixed.safetensors', type='lumina2', device='default'),
+            '9': _node('VAELoader', vae_name='ae.safetensors'),
+            '10': _node('ModelSamplingAuraFlow', model=['1', 0], shift=3.0),
+            '2': _node('CLIPTextEncode', text=prompt, clip=['8', 0]),
+            '3': _node('ConditioningZeroOut', conditioning=['2', 0]),
+            '4': _node('EmptySD3LatentImage', width=w, height=h, batch_size=1),
+            '5': _node('KSampler', model=['10', 0], positive=['2', 0], negative=['3', 0], latent_image=['4', 0], seed=seed,
+                       steps=8, cfg=1.0, sampler_name='res_multistep', scheduler='simple', denoise=1.0),
+            '6': _node('VAEDecode', samples=['5', 0], vae=['9', 0]),
+            '7': _node('PreviewImage', images=['6', 0]),
+        }
     return {
         '1': _node('CheckpointLoaderSimple', ckpt_name='sd_xl_base_1.0.safetensors'),
         '2': _node('CLIPTextEncode', text=prompt, clip=['1', 1]),
@@ -439,8 +465,10 @@ def workflow(prompt, aspect, seed):
     }
 
 
-def generate_image(prompt, aspect='1:1', limit=240):
+def generate_image(prompt, aspect='1:1', model='sdxl', limit=420):
     """Devolve (bytes PNG, seed). Erro explícito se o PC não puder; nunca usa outro serviço."""
+    if model not in IMAGE_MODELS:
+        raise ValueError('Modelo de imagem desconhecido.')
     s = status(force=True)
     if s['state'] == 'offline' or game_mode():
         raise Unavailable(s['reason'])
@@ -451,7 +479,7 @@ def generate_image(prompt, aspect='1:1', limit=240):
     try:
         free_gpu()
         seed = random.randrange(2 ** 32)
-        pid = _json('comfy', 'POST', '/prompt', {'prompt': workflow(prompt, aspect, seed)}, 30)['prompt_id']
+        pid = _json('comfy', 'POST', '/prompt', {'prompt': workflow(prompt, aspect, seed, model)}, 30)['prompt_id']
         end = time.time() + limit
         while time.time() < end:
             h = _json('comfy', 'GET', '/history/' + pid).get(pid)
