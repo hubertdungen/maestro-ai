@@ -3,6 +3,8 @@
 O Ollama e o ComfyUI escutam apenas em 127.0.0.1 no PC. O NAS chega lá por um túnel SSH
 (chave já existente, alias `desktop`) que termina em sockets Unix 0600 deste utilizador:
 não há portas novas, nem no PC nem no NAS. Nada aqui recorre à cloud quando o PC falha.
+Com o PC suspenso, o NAS tenta acordá-lo; sem o Comfy Desktop aberto, arranca o ComfyUI sem janela
+(maestro_desktop).
 """
 import atexit
 import base64
@@ -22,10 +24,13 @@ import urllib.parse
 import uuid
 
 import maestro_assistants as A
+import maestro_desktop as D
 
 HOME = pathlib.Path.home()
 SSH_HOST = os.environ.get('MAESTRO_LOCAL_SSH', 'desktop')
 GAME_FLAG = HOME / '.local' / 'state' / 'maestro' / 'local-game-mode'
+AUTO_FLAG = HOME / '.local' / 'state' / 'maestro' / 'local-auto'
+KEEP = 300              # segundos sem uso até libertar a placa, fechar o ComfyUI e deixar o PC suspender
 PREFERRED = 'qwen3.5:9b'
 NUM_CTX = 8192          # medido na RTX 3080: o 9B continua 100% na GPU
 HISTORY_CHARS = 14000   # deixa espaço para a resposta dentro de NUM_CTX
@@ -42,6 +47,11 @@ _dir = None
 _status = {'state': 'offline', 'reason': 'Ainda sem contacto com o PC.', 'models': [], 'images': False,
            'last_contact': None, 'checked_at': 0}
 _refreshing = threading.Event()
+_waking = threading.Event()
+_remembered = None
+HELPER = D.Helper(SSH_HOST)
+_USE_LOCK = threading.Lock()
+_use = {'at': 0, 'reaper': False, 'warm': None, 'no_comfy': False}  # warm: serviço com um modelo de imagem carregado
 _caps = {}
 
 
@@ -56,11 +66,13 @@ def _sockets():
         base = os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
         _dir = pathlib.Path(tempfile.mkdtemp(prefix='maestro-local-', dir=base if os.path.isdir(base) else None))
         atexit.register(close)
-    return {'ollama': str(_dir / 'ollama.sock'), 'comfy': str(_dir / 'comfy.sock')}
+    return {k: str(_dir / (k + '.sock')) for k in ('ollama', 'comfy', 'headless')}
 
 
 def close():
     global _tunnel, _dir
+    if HELPER.alive():  # cortar a ligação basta: o auxiliar no PC arruma e sai
+        HELPER.proc.terminate()
     if _tunnel and _tunnel.poll() is None:
         _tunnel.terminate()
     _tunnel = None
@@ -80,7 +92,8 @@ def _ensure_tunnel():
         _tunnel = subprocess.Popen(
             ['ssh', '-N', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ExitOnForwardFailure=yes',
              '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2', '-o', 'StreamLocalBindMask=0177',
-             '-L', socks['ollama'] + ':127.0.0.1:11434', '-L', socks['comfy'] + ':127.0.0.1:8188', SSH_HOST],
+             '-L', socks['ollama'] + ':127.0.0.1:11434', '-L', socks['comfy'] + ':127.0.0.1:8188',
+             '-L', f"{socks['headless']}:127.0.0.1:{D.COMFY_PORT}", SSH_HOST],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         end = time.time() + 12
         while time.time() < end:
@@ -135,7 +148,7 @@ def set_game_mode(on):
         GAME_FLAG.touch()
         if GPU.acquire(blocking=False):
             try:
-                free_gpu()
+                _rest()
             finally:
                 GPU.release()
     else:
@@ -143,20 +156,119 @@ def set_game_mode(on):
     return status(force=True)
 
 
+def set_auto(on):
+    """Permitir que o motor Auto use modelos locais em tarefas simples."""
+    if on:
+        AUTO_FLAG.parent.mkdir(parents=True, exist_ok=True)
+        AUTO_FLAG.touch()
+    else:
+        AUTO_FLAG.unlink(missing_ok=True)
+    return status()
+
+
+def _rest():
+    """Larga tudo no PC: modelos, ComfyUI sem janela e o pedido para não suspender."""
+    free_gpu()
+    HELPER.close()
+
+
+def _reaper():
+    while True:
+        time.sleep(min(15, KEEP))
+        with _USE_LOCK:
+            if time.time() - _use['at'] < KEEP or not GPU.acquire(blocking=False):
+                continue
+            _use['reaper'] = False
+        try:
+            _rest()
+        finally:
+            GPU.release()
+        return
+
+
+def _used():
+    """Marca uso agora; ao fim de KEEP segundos parado, liberta o PC."""
+    with _USE_LOCK:
+        _use['at'] = time.time()
+        if not _use['reaper']:
+            _use['reaper'] = True
+            threading.Thread(target=_reaper, daemon=True, name='local-reaper').start()
+
+
+def bring_online(limit=75):
+    """Acorda o PC pela rede. Só funciona suspenso (ou desligado, com cabo e a BIOS preparada)."""
+    def online():
+        try:
+            _ensure_tunnel()
+            return True
+        except (OSError, ValueError):
+            return False
+    _waking.set()
+    try:
+        return D.wake(online, limit)
+    finally:
+        _waking.clear()
+        status(force=True)
+
+
+def wake_in_background():
+    if not _waking.is_set() and D.load_wake():
+        _waking.set()
+        threading.Thread(target=bring_online, daemon=True, name='local-wake').start()
+    return status()
+
+
 def free_gpu():
-    """Descarrega modelos dos dois serviços; falhar aqui nunca é fatal."""
+    """Descarrega modelos dos dois lados; falhar aqui nunca é fatal."""
+    free_text()
+    free_images()
+
+
+def free_text():
     try:
         for m in _json('ollama', 'GET', '/api/ps').get('models', []):
             _json('ollama', 'POST', '/api/generate', {'model': m['name'], 'keep_alive': 0}, 20)
     except (OSError, ValueError, RuntimeError, http.client.HTTPException):
         pass
+
+
+def free_images():
+    for service in ('comfy', 'headless'):
+        try:
+            _json(service, 'POST', '/free', {'unload_models': True, 'free_memory': True}, 20)
+        except (OSError, ValueError, RuntimeError, http.client.HTTPException):
+            pass
+    _use['warm'] = None
+
+
+def _comfy_up(service):
     try:
-        _json('comfy', 'POST', '/free', {'unload_models': True, 'free_memory': True}, 20)
+        _json(service, 'GET', '/system_stats', timeout=4)
+        return True
     except (OSError, ValueError, RuntimeError, http.client.HTTPException):
-        pass
+        return False
+
+
+def comfy_service(step=lambda text: None):
+    """O ComfyUI que já estiver aberto; senão arranca um sem janela no PC."""
+    for service in ('headless', 'comfy'):
+        if _comfy_up(service):
+            return service
+    step('A arrancar o ComfyUI no PC fixo…')
+    if not HELPER.start_comfy():
+        _use['no_comfy'] = HELPER.alive()
+        raise Unavailable('Não consegui arrancar o ComfyUI no PC fixo. Abre o «Comfy Desktop» e tenta de novo.')
+    end = time.time() + 120
+    while time.time() < end:
+        if _comfy_up('headless'):
+            return 'headless'
+        time.sleep(1)
+    HELPER.stop_comfy()
+    raise Unavailable('O ComfyUI demorou demasiado a arrancar no PC fixo. Tenta de novo.')
 
 
 def _probe():
+    global _remembered
     errors = (OSError, ValueError, RuntimeError, http.client.HTTPException)
     new = {'models': [], 'images': False, 'checked_at': time.time(), 'last_contact': _status['last_contact']}
     try:
@@ -172,13 +284,14 @@ def _probe():
             new['models'].append({'name': m['name'], 'size': m.get('size', 0), 'caps': _caps[key],
                                   'quant': (m.get('details') or {}).get('quantization_level', '')})
         reason = '' if new['models'] else 'O PC responde, mas não há modelos instalados no Ollama.'
+        names = [m['name'] for m in new['models']]
+        if names and names != _remembered:
+            D.remember(SSH_HOST, new['models'])
+            _remembered = names
     except errors:
         reason = 'O PC está ligado, mas o Ollama não responde. Abre o Ollama no PC fixo.'
-    try:
-        _json('comfy', 'GET', '/system_stats', timeout=4)
-        new['images'] = True
-    except errors:
-        pass
+    # Sem nenhum aberto, o Maestro arranca-o: só falta se já se viu que não está instalado.
+    new['images'] = not _use['no_comfy'] or _comfy_up('comfy')
     if game_mode():
         reason = 'Modo Jogo ligado: ' + ('o trabalho em curso acaba e não começa mais nenhum.' if GPU.locked()
                                          else 'a placa gráfica está reservada para jogos.')
@@ -203,7 +316,8 @@ def status(force=False):
         if not _status['checked_at']:
             t.join(4)
     with _STATUS_LOCK:
-        return dict(_status, busy=GPU.locked(), game_mode=game_mode())
+        return dict(_status, busy=GPU.locked(), game_mode=game_mode(), auto=AUTO_FLAG.exists(),
+                    can_wake=bool(D.load_wake()), waking=_waking.is_set())
 
 
 # ---------------------------------------------------------------- catálogo
@@ -236,6 +350,8 @@ def entries():
 def pick(model_id, has_images):
     """Modelo pedido, ou «Local automático». Nunca troca um modelo escolhido à mão."""
     s = status(force=True)
+    if s['state'] == 'offline' and not game_mode() and D.load_wake().get('models'):
+        s = dict(s, state='available', models=D.load_wake()['models'])  # suspenso: o pedido acorda-o
     if s['state'] != 'available':
         raise Unavailable(s['reason'])
     models = {m['name']: m for m in s['models']}
@@ -314,8 +430,42 @@ def guard(chat, local):
         raise ValueError('Esta conversa já usou modelos cloud. Para falar só com o PC fixo, abre uma conversa nova.')
 
 
-def send(W, body):
-    """Pedido direto: sem plano, agentes, shell, ferramentas nem fila de agentes. W é o módulo maestro_web."""
+# Tarefas que um modelo pequeno, sem ferramentas nem internet, faz bem só com o texto do pedido.
+SIMPLE = re.compile(r'^\W*(por favor,?\s+)?(podes\s+|consegues\s+)?(traduz\w*|corrig\w+|rev[êe]r?\b|reescrev\w+|resum\w+|encurta\w*|'
+                    r'simplifica\w*|parafraseia\w*|sugere\w*|(d[áa]-me|escrev\w+|cria\w*)\s+(\w+\s+)?(\d+\s+)?(ideias|t[íi]tulos?|nomes|legendas?|'
+                    r'mensage[mn]s?|e-?mails?|slogans?|poemas?|frases?)|translate|rewrite|summari[sz]e|proofread|shorten)\b', re.I)
+# Sinais de que o pedido precisa de ficheiros, código, internet, data ou do resto do sistema.
+NEEDS_TOOLS = re.compile(r'https?://|www\.|(^|\s)[~/][\w.-]+/|\b(ficheiros?|pastas?|reposit[óo]rio|repo|branch|commit|deploy|c[óo]digo|bugs?|script|'
+                         r'fun[çc][ãa]o|servidor|nas|docker|site|p[áa]gina|app|aplica[çc][ãa]o|maestro|grim[óo]rio|linebreak|projeto|base de dados|'
+                         r'logs?|instala\w*|pesquisa\w*|procura\w*|internet|not[íi]cias?|hoje|ontem|amanh[ãa]|agenda|calend[áa]rio|pre[çc]os?|'
+                         r'envia\w*|manda\w*|publica\w*|apaga\w*|anex\w+|imagem|imagens|foto\w*|files?|code|server|today|news|search|send)\b', re.I)
+
+
+def auto_wants(W, body):
+    """O Auto só fica no PC se estiver autorizado, o PC livre e a tarefa for simples. Na dúvida, segue o caminho normal."""
+    text = str(body.get('text') or '').strip()
+    if (not AUTO_FLAG.exists() or (body.get('engine') or 'auto') != 'auto' or body.get('model_id') or body.get('no_local') or
+            body.get('steer') or body.get('docs') or body.get('images') or (body.get('project') or 'nas') != 'nas' or
+            not 8 <= len(text) <= 4000 or not SIMPLE.search(text) or NEEDS_TOOLS.search(text)):
+        return False
+    s = status()
+    if s['state'] != 'available' or s['busy'] or s['game_mode']:
+        return False
+    chat = W.load_chat(str(body.get('id') or '')) or {}
+    if chat.get('local_only') or chat.get('assistant_id') or chat.get('local_memory') or chat.get('archived'):
+        return False
+    if any(m.get('role') == 'assistant' and not m.get('local_auto') for m in chat.get('messages') or []):
+        return False  # conversa já com trabalho na cloud: o contexto está lá
+    if any(j.get('chat_id') == chat.get('id') and j.get('status') == 'running' for j in list(W.ACTIVE_JOBS.values())):
+        return False
+    return not (chat and W.TURN_QUEUE.pending(chat['id']))
+
+
+def send(W, body, auto=False):
+    """Pedido direto: sem plano, agentes, shell, ferramentas nem fila de agentes. W é o módulo maestro_web.
+
+    `auto`: foi o motor Auto a escolher o PC. A conversa não fica presa ao local, porque ninguém o pediu.
+    """
     text = str(body.get('text') or '').strip()
     images = [p for p in (body.get('images') or []) if _allowed_image(W, p)]
     docs = []
@@ -334,36 +484,43 @@ def send(W, body):
         raise ValueError(f'Texto demasiado longo para o modelo local ({len(prompt)} caracteres; máximo {room}).')
     # O modelo do chatbot manda; sem ele, vale a escolha feita à mão.
     model = pick((bot or {}).get('model_id') or str(body.get('model_id') or ''), bool(images))
+    asleep = status()['state'] == 'offline'
     think = body.get('effort') == 'raciocínio'
     turn = str(body.get('request_id') or uuid.uuid4().hex)
 
     with W.CHAT_STORAGE_LOCK:
-        chat = W.load_chat(str(body.get('id') or '')) or W.create_chat(body.get('project') or 'nas', 'local')
+        chat = W.load_chat(str(body.get('id') or '')) or W.create_chat(body.get('project') or 'nas', 'auto' if auto else 'local')
         if chat.get('archived'):
             raise ValueError('Recupera a conversa do arquivo antes de enviar pedidos.')
-        guard(chat, True)
+        if not auto:
+            guard(chat, True)
         cid = chat['id']
         if any(m.get('turn_id') == turn for m in chat.get('messages') or []):
             return dict(W.chat_activity_snapshot(cid), ok=True, **{'async': True})  # reenvio do mesmo pedido
         history = list(chat.get('messages') or [])
         if not history:
             W.prepare_chat_title(chat, text, docs)
-            if chat.get('title_source') == 'provisional':
+            if not auto and chat.get('title_source') == 'provisional':
                 chat['title_source'] = 'local_only'  # o gerador de títulos (cloud) ignora esta origem
-        chat.update(engine='local', local_only=True)
+        if not auto:
+            chat.update(engine='local', local_only=True)
         chat.setdefault('messages', []).append({'turn_id': turn, 'role': 'user', 'text': text, 'images': images, 'docs': docs,
                                                 'ts': time.time(), 'admission': {'engine': 'Local · Fixo', 'model_id': model['name'], 'reason': 'ready'}})
         W.save_chat(chat)
+    if auto:
+        W.schedule_chat_title(cid)
     if body.get('steer'):
         W.stop_chat_job(cid, reason='Nova orientação recebida')
 
     name = label(model['name'])
+    origin = 'auto' if auto else 'user_choice'
     job = {'chat_id': cid, 'task_id': turn, 'project': '', 'status': 'running', 't0': time.time(), 'agent_label': name,
-           'maestro_label': '', 'engine_origin': 'user_choice', 'steps': [], 'partial_text': '', 'last_line': '',
+           'maestro_label': '', 'engine_origin': origin, 'steps': [], 'partial_text': '', 'last_line': '',
            'current_step': 'A aguardar a placa gráfica…' if GPU.locked() else 'A carregar o modelo no PC fixo…',
            'last_output_ts': time.time(), 'out_bytes': 0, 'proc': None, 'todos': [], 'local': True,
            'plan': {'domain': 'Chatbot ' + bot['name'] if bot else 'Conversa local', 'dimension': 'Direto', 'multi_agent': False, 'agents': [name], 'read_only': True,
-                    'exec_engine': 'local', 'exec_engine_name': name, 'engine_origin': 'user_choice', 'write_paths': [],
+                    'exec_engine': 'local', 'exec_engine_name': name, 'engine_origin': origin, 'write_paths': [],
+                    'reason': 'Tarefa simples: o Auto usou um modelo do PC fixo, como autorizaste.' if auto else '',
                     'model_id': 'local:' + model['name'], 'effort': 'raciocínio' if think else 'direto'}}
     with W.JOBS_LOCK:
         W.ACTIVE_JOBS[turn] = job
@@ -378,12 +535,20 @@ def send(W, body):
     def work():
         failed, reply, metrics = False, '', {}
         try:
+            if asleep:
+                job['current_step'] = 'A acordar o PC fixo…'
+                if not bring_online():
+                    raise Unavailable('Não consegui acordar o PC fixo. Se estiver desligado, tem de ser ligado à mão.')
             with GPU:
                 if stopped():
                     return
                 if game_mode():
                     raise Unavailable('O Modo Jogo foi ligado antes de este pedido começar.')
                 job['current_step'] = 'A carregar o modelo no PC fixo…'
+                _used()
+                threading.Thread(target=HELPER.open, daemon=True).start()  # não deixa o PC suspender a meio
+                if _use['warm']:
+                    free_images()
                 reply, metrics = stream_chat(model, build_messages(history, prompt, images, extra), think, on_text, stopped)
                 if metrics.get('done_reason') == 'length':
                     reply += '\n\n_(Resposta cortada: chegou ao limite de contexto do modelo local.)_'
@@ -391,6 +556,7 @@ def send(W, body):
             failed = True
             reply = (job['partial_text'] + '\n\n' if job['partial_text'] else '') + '⚠ Resposta incompleta: ' + str(exc)
         finally:
+            _after_work()
             was_stopped = stopped()
             if was_stopped:
                 reply = (reply or job['partial_text']) + '\n\n_(Interrompido.)_'
@@ -400,6 +566,8 @@ def send(W, body):
                        'local_metrics': {'tokens': tokens, 'tokens_s': round(tokens / dur * 1e9, 1) if tokens and dur else None, 'memories': len(memories)}}
             if failed:
                 message['local_error'] = True
+            if auto:
+                message.update(local_auto=True, cloud_retry=failed and not was_stopped)
             try:
                 with W.CHAT_STORAGE_LOCK:
                     latest = W.load_chat(cid)
@@ -416,6 +584,15 @@ def send(W, body):
 
     threading.Thread(target=work, daemon=True, name='local-chat').start()
     return dict(W.chat_activity_snapshot(cid), ok=True, **{'async': True})
+
+
+def _after_work():
+    _used()
+    if game_mode() and GPU.acquire(blocking=False):  # foi ligado a meio: larga a placa já
+        try:
+            _rest()
+        finally:
+            GPU.release()
 
 
 def _allowed_image(W, path):
@@ -465,41 +642,71 @@ def workflow(prompt, aspect, seed, model='sdxl'):
     }
 
 
-def generate_image(prompt, aspect='1:1', model='sdxl', limit=420):
+IMAGE_JOBS = {}
+
+
+def start_image(run):
+    """Gera em fundo: arrancar o PC e o ComfyUI pode passar dos limites de tempo de um pedido HTTP."""
+    jid = uuid.uuid4().hex
+    job = IMAGE_JOBS[jid] = {'state': 'running', 'step': 'A preparar o PC fixo…', 'ts': time.time()}
+    for old in sorted(IMAGE_JOBS, key=lambda k: IMAGE_JOBS[k]['ts'])[:-20]:
+        IMAGE_JOBS.pop(old, None)
+
+    def work():
+        try:
+            job.update(state='done', result=run(lambda text: job.update(step=text)))
+        except Exception as exc:
+            job.update(state='failed', error=str(exc))
+
+    threading.Thread(target=work, daemon=True, name='local-image').start()
+    return {'job': jid}
+
+
+def generate_image(prompt, aspect='1:1', model='sdxl', limit=420, step=lambda text: None):
     """Devolve (bytes PNG, seed). Erro explícito se o PC não puder; nunca usa outro serviço."""
     if model not in IMAGE_MODELS:
         raise ValueError('Modelo de imagem desconhecido.')
     s = status(force=True)
-    if s['state'] == 'offline' or game_mode():
-        raise Unavailable(s['reason'])
+    if game_mode():
+        raise Unavailable(s['reason'] if s['state'] != 'offline' else 'Modo Jogo ligado.')
+    if s['state'] == 'offline':
+        step('A acordar o PC fixo…')
+        if not bring_online():
+            raise Unavailable('Sem ligação ao PC fixo, e não consegui acordá-lo. Se estiver desligado, tem de ser ligado à mão.')
+        s = status()
     if not s['images']:
         raise Unavailable('O ComfyUI não está aberto no PC fixo. Abre o «Comfy Desktop» e tenta de novo.')
     if not GPU.acquire(timeout=20):
         raise Unavailable('A placa gráfica está ocupada com outro pedido. Tenta daqui a pouco.')
     try:
-        free_gpu()
+        _used()
+        HELPER.open()  # não deixa o PC suspender a meio
+        service = comfy_service(step)
+        free_text()
+        step('A gerar a imagem…' if _use['warm'] else 'A carregar o modelo de imagem…')
         seed = random.randrange(2 ** 32)
-        pid = _json('comfy', 'POST', '/prompt', {'prompt': workflow(prompt, aspect, seed, model)}, 30)['prompt_id']
+        pid = _json(service, 'POST', '/prompt', {'prompt': workflow(prompt, aspect, seed, model)}, 30)['prompt_id']
         end = time.time() + limit
         while time.time() < end:
-            h = _json('comfy', 'GET', '/history/' + pid).get(pid)
+            h = _json(service, 'GET', '/history/' + pid).get(pid)
             kind = ((h or {}).get('status') or {}).get('status_str')
             if kind == 'error':
                 raise RuntimeError('O ComfyUI não conseguiu gerar a imagem.')
             if kind == 'success':
                 img = h['outputs']['7']['images'][0]
                 query = urllib.parse.urlencode({k: img[k] for k in ('filename', 'subfolder', 'type')})
-                conn, resp = _open('comfy', 'GET', '/view?' + query, timeout=60)
+                conn, resp = _open(service, 'GET', '/view?' + query, timeout=60)
                 try:
                     data = resp.read()
                 finally:
                     conn.close()
                 if resp.status != 200 or not data.startswith(b'\x89PNG'):
                     raise RuntimeError('O ComfyUI não devolveu uma imagem válida.')
+                _use['warm'] = service  # fica carregado até KEEP, ao Modo Jogo ou a um pedido de texto
                 return data, seed
             time.sleep(1)
-        _json('comfy', 'POST', '/interrupt', {})
+        _json(service, 'POST', '/interrupt', {})
         raise RuntimeError('A imagem demorou demasiado e foi cancelada.')
     finally:
-        free_gpu()
         GPU.release()
+        _after_work()

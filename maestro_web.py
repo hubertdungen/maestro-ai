@@ -3036,6 +3036,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(200, cat)
         if u.path == "/api/local/assistants":
             return self._reply(200, LOCAL.A.load())
+        if u.path == "/api/local/image":
+            return self._reply(200, LOCAL.IMAGE_JOBS.get(parse_qs(u.query).get("id", [""])[0]) or {"state": "failed", "error": "Esse pedido de imagem já não existe. Vê se a imagem ficou na galeria."})
         if u.path == "/api/local/status":
             return self._reply(200, LOCAL.status())
         if u.path == "/api/orchestration":
@@ -3218,11 +3220,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/media/generate-image":
             try:
                 if str(body.get("source") or "").startswith("local"):
-                    try:
-                        return self._reply(200, F.generate_local_image(LOCAL, str(body.get("prompt") or ""), str(body.get("aspect") or "1:1"),
-                                                                     str(body["source"]).partition(":")[2] or "sdxl"))
-                    except (ValueError, RuntimeError, OSError) as exc:
-                        return self._reply(200, {"error": str(exc)})
+                    return self._reply(200, LOCAL.start_image(lambda step: F.generate_local_image(
+                        LOCAL, str(body.get("prompt") or ""), str(body.get("aspect") or "1:1"), str(body["source"]).partition(":")[2] or "sdxl", step)))
                 return self._reply(200, F.generate_ai_image(str(body.get("prompt") or "Maestro AI"), str(body.get("aspect") or "1:1")))
             except Exception:
                 return self._reply(200, {"error": "O serviço de imagens falhou. Tenta novamente dentro de instantes."})
@@ -3427,6 +3426,10 @@ class Handler(BaseHTTPRequestHandler):
                     TURN_QUEUE.update(task['id'], status='queued', reason='evaluating', gave_up=False, auto_retries=0, failed_engines=[], failure_notes=[], error=None, limits_sig=None, auto_heals=0)
             return self._reply(200, {"ok": True})
 
+        if u.path == "/api/local/auto":
+            return self._reply(200, LOCAL.set_auto(bool(body.get("on"))))
+        if u.path == "/api/local/wake":
+            return self._reply(200, LOCAL.wake_in_background())
         if u.path.startswith("/api/local/") and u.path != "/api/local/game":
             try:
                 if u.path == "/api/local/assistant/save":
@@ -3446,6 +3449,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if LOCAL.wants(body):
                     return self._reply(200, LOCAL.send(sys.modules[__name__], body))
+                if LOCAL.auto_wants(sys.modules[__name__], body):
+                    return self._reply(200, LOCAL.send(sys.modules[__name__], body, auto=True))
                 if body.get("steer"):
                     body = steer_prepare(body)
                 return self._reply(200, enqueue_turn(body))
@@ -3457,7 +3462,15 @@ class Handler(BaseHTTPRequestHandler):
         self._reply(404, {"error": "Endpoint não existe"})
 
 
+def _close_local(signum, frame):
+    """O serviço reinicia só o processo principal (KillMode=process): o túnel local tem de sair com ele."""
+    LOCAL.close()
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
 def main() -> None:
+    signal.signal(signal.SIGTERM, _close_local)
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8109
     ensure_all_dirs()
     TURN_QUEUE.recover()

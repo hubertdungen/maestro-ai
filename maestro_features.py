@@ -570,12 +570,12 @@ def generate_ai_image(prompt: str, aspect: str = "1:1") -> dict:
     return meta
 
 
-def generate_local_image(local, prompt: str, aspect: str = "1:1", model: str = "sdxl") -> dict:
+def generate_local_image(local, prompt: str, aspect: str = "1:1", model: str = "sdxl", step=lambda text: None) -> dict:
     """Imagem gerada no ComfyUI do PC fixo e guardada na Galeria. Sem recurso a serviços externos."""
     if not prompt.strip():
         raise ValueError("Escreve primeiro a descrição da imagem.")
     ensure_feature_dirs()
-    data, seed = local.generate_image(prompt.strip(), aspect, model)
+    data, seed = local.generate_image(prompt.strip(), aspect, model, step=step)
     fname = f"maestro-local-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:5]}.png"
     fpath = GALLERY_DIR / fname
     fpath.write_bytes(data)

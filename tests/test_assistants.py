@@ -9,7 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import maestro_assistants as A  # noqa: E402
 import maestro_local as L  # noqa: E402
-from test_local import FakeWeb, LocalTests, ready  # noqa: E402
+from test_local import FakeWeb, LocalTests, isolate, ready  # noqa: E402
 
 wait = LocalTests.wait
 del LocalTests  # só se reutiliza o auxiliar; os testes dele correm no ficheiro próprio
@@ -23,6 +23,7 @@ class AssistantTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = pathlib.Path(tmp.name)
         self.W = FakeWeb(root)
+        isolate(self, root)
         for p in (mock.patch.object(A, 'PATH', root / 'a.json'), mock.patch.object(L, 'GAME_FLAG', root / 'jogo'),
                   mock.patch.object(L, 'status', lambda force=False: ready())):
             p.start()
