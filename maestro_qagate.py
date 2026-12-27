@@ -102,7 +102,12 @@ def named_repos(text, cwd):
             while path != path.parent and not (path / '.git').exists():
                 path = path.parent
             if (path / '.git').exists() and path not in roots:
-                roots.append(path)
+                # An empty marker directory is not a repository (seen in NAS /tmp).
+                result = _git(path, 'rev-parse', '--show-toplevel')
+                if result.returncode == 0:
+                    root = pathlib.Path(result.stdout.strip())
+                    if root not in roots:
+                        roots.append(root)
         except OSError:
             continue
     return roots

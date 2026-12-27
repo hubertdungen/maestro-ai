@@ -84,6 +84,12 @@ class RepoStateTests(unittest.TestCase):
         self.assertTrue(G.git_wording(G.check('Não fiz commit nem PR.')))
         self.assertEqual(G.named_repos('Não fiz commit nem PR.', '/tmp'), [])
 
+    def test_empty_git_marker_is_not_a_repository(self):
+        marker = pathlib.Path(self.tmp.name) / 'not-a-repository'
+        marker.mkdir()
+        (marker / '.git').mkdir()
+        self.assertEqual(G.named_repos('Sem repositório.', str(marker)), [])
+
     def test_request_to_keep_it_local_is_respected(self):
         (self.repo / 'novo.py').write_text('x = 1')
         self.assertEqual(G.repo_findings('ok', str(self.repo), self.since, 'altera isto mas não faças commit'), [])

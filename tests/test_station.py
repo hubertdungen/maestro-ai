@@ -87,6 +87,35 @@ class IntegrationTests(unittest.TestCase):
                 path.chmod(0o600)
                 self.assertEqual(service_secrets.secret('MAESTRO_HA_TOKEN'),'test-only')
 
+    def test_media_rotation_reads_private_key_on_each_request(self):
+        from unittest.mock import MagicMock
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b'{}'
+        with patch.object(features, 'secret', side_effect=['first-test-key', 'second-test-key']), patch.object(features.urllib.request, 'urlopen', return_value=response) as request:
+            features._arr_request('http://127.0.0.1:7878', 'stale-test-key', 'system/status')
+            features._arr_request('http://127.0.0.1:7878', 'stale-test-key', 'system/status')
+        self.assertEqual([call.args[0].get_header('X-api-key') for call in request.call_args_list], ['first-test-key', 'second-test-key'])
+
+    def test_http_home_control_rejects_foreign_origin_and_sensor(self):
+        import json
+        import urllib.request
+        import urllib.error
+        import maestro_web as web
+        server = web.ThreadingHTTPServer(('127.0.0.1', 0), web.Handler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        base = 'http://127.0.0.1:' + str(server.server_port)
+        try:
+            for headers, expected in (({}, 403), ({'X-Maestro-Action':'1', 'Origin':'http://outside.invalid'}, 403), ({'X-Maestro-Action':'1'}, 400)):
+                request = urllib.request.Request(base + '/api/station/home/action', data=json.dumps({'entity_id':'sensor.qa_read_only','action':'turn_on','expected_state':'off'}).encode(), headers=dict({'Content-Type':'application/json'}, **headers))
+                with self.assertRaises(urllib.error.HTTPError) as raised:
+                    urllib.request.urlopen(request, timeout=5)
+                self.assertEqual(raised.exception.code, expected)
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=3)
+
     def test_nas_cache_and_partial_failure(self):
         cache={'at':0.0,'data':None}
         with patch.object(integrations,'NAS_CACHE',cache), patch.object(integrations,'_docker',side_effect=OSError), patch.object(integrations,'_storage',return_value=[{'mount':'/srv/media'}]) as storage, patch.object(integrations,'_host',return_value={'hostname':'test'}):
