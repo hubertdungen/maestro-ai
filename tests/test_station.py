@@ -23,6 +23,30 @@ class StationTests(unittest.TestCase):
         self.assertTrue(out['paused'])
         self.assertEqual(len([w for w in out['workers'] if w['status']=='running']),1)
     
+    def test_talk_follows_the_executed_plan(self):
+        plan = {'objective': 'Corrigir o erro', 'reason': 'Pesquisar e depois corrigir', 'created_at': 10.0, 'status': 'done', 'nodes': [
+            {'id': 'a', 'title': 'Procurar', 'instruction': 'Só leitura', 'role': 'scout', 'status': 'done', 'depends_on': [],
+             'actual_agent': 'Motor · DeepSeek (x · só leitura API)', 'started_at': 11.0, 'finished_at': 12.0, 'result': {'text': 'Está no ficheiro x'},
+             'guidance': [{'id': 'g', 'text': 'Vê também o y', 'ts': 11.5}]},
+            {'id': 'b', 'title': 'Corrigir', 'role': 'implementation', 'engine': 'codex', 'status': 'failed', 'depends_on': ['a'],
+             'started_at': 13.0, 'finished_at': 14.0, 'error': 'Sem quota'}]}
+        said = station.dialogue('t', plan)
+        self.assertEqual([(m['source']['name'], [x['name'] for x in m['to']], m['kind']) for m in said], [
+            ('Hubert', ['Maestro'], 'ask'), ('Maestro', ['Hubert'], 'plan'), ('Maestro', ['DeepSeek'], 'order'), ('Hubert', ['DeepSeek'], 'guide'),
+            ('DeepSeek', ['Codex'], 'result'), ('Maestro', ['Codex'], 'order'), ('Codex', ['Maestro'], 'error')])
+        self.assertEqual(said[4]['to'][0]['room'], 'engineering')
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 't.json').write_text(station.json.dumps(plan))
+            (folder / 'partido.json').write_text('{')
+            out = station.talk(folder, [{'id': 't', 'chat_id': 'c'}], [{'task_id': 'viva', 'chat_id': 'd', 'workflow': plan}])['missions']
+        self.assertEqual([(m['id'], m['chat_id'], m['running']) for m in out], [('viva', 'd', True), ('t', 'c', False)])
+
+    def test_each_agent_shows_its_own_actions(self):
+        jobs = [{'status': 'running', 'chat_id': 'a', 'task_id': 't', 'children': [{'node_id': 'x', 'progress_events': [{'kind': 'action', 'text': 'A ler: a.py', 'ts': 1}]}],
+                 'workflow': {'nodes': [{'id': i, 'role': 'scout', 'status': 'running', 'engine': 'codex'} for i in 'xy']}}]
+        self.assertEqual([[a['text'] for a in w['acts']] for w in station.snapshot([], jobs, False)['workers']], [['A ler: a.py'], []])
+
     def test_old_and_steered_stops_are_not_pending_work(self):
         now = station.time.time()
         rows = [dict(id=i, status='stopped', reason=r, ts=t) for i, r, t in

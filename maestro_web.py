@@ -2985,13 +2985,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(200, STATION_INTEGRATIONS.home_snapshot())
         if u.path == "/api/station/nas":
             return self._reply(200, STATION_INTEGRATIONS.nas_snapshot())
+        if u.path == "/api/station/talk":
+            with TURN_QUEUE.lock:
+                tasks = [{k: t.get(k) for k in ("id", "chat_id", "project")} for t in TURN_QUEUE.tasks]
+            with JOBS_LOCK:
+                jobs = [{k: copy.deepcopy(j.get(k)) for k in ("chat_id", "task_id", "workflow", "project")} for j in ACTIVE_JOBS.values() if j.get("status") == "running"]
+            return self._reply(200, STATION.talk(M.STATE_DIR / "workflows", tasks, jobs))
         if u.path == "/api/station":
             with TURN_QUEUE.lock:
                 tasks = copy.deepcopy(TURN_QUEUE.tasks)
             # um pedido numa conversa arquivada fica guardado para recuperar, mas não está à espera de vez
             tasks = [t for t in tasks if t.get("status") != "queued" or not (load_chat(t.get("chat_id")) or {}).get("archived")]
             with JOBS_LOCK:
-                jobs = [{k: copy.deepcopy(j.get(k)) for k in ("status", "chat_id", "task_id", "agent_label", "local", "current_step", "workflow", "project")} for j in ACTIVE_JOBS.values() if j.get("status") == "running"]
+                jobs = [{k: copy.deepcopy(j.get(k)) for k in ("status", "chat_id", "task_id", "agent_label", "local", "current_step", "workflow", "project", "progress_events")}
+                        | {"children": [{k: copy.deepcopy(c.get(k)) for k in ("node_id", "progress_events")} for c in j.get("children", []) if c.get("status") == "running"]}
+                        for j in ACTIVE_JOBS.values() if j.get("status") == "running"]
             return self._reply(200, STATION.snapshot(tasks, jobs, queue_settings()["paused"]))
         if u.path == "/ui/app.css":
             return self._reply(200, ui_file("app.css"), "text/css; charset=utf-8")

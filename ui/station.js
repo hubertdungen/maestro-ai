@@ -25,10 +25,10 @@ let selected = '', panel = '', submission = null, loading = false, online = null
 
 function node(tag, text, className) { const n = document.createElement(tag); if (text != null) n.textContent = text; if (className) n.className = className; return n; }
 let noticeTimer;
-function notice(text, { bad = false, label = '', run = null } = {}) {
+function notice(text, { bad = false, label = '', run = null, keep = false } = {}) {
   $('noticeText').textContent = text; $('notice').dataset.bad = String(bad); $('notice').hidden = false;
   const b = $('noticeAction'); b.hidden = !run; b.textContent = label; b.onclick = run;
-  clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { $('notice').hidden = true; }, run || bad ? 12000 : 5000);
+  clearTimeout(noticeTimer); if (!keep) noticeTimer = setTimeout(() => { $('notice').hidden = true; }, run || bad ? 12000 : 5000);
 }
 const fail = e => notice(e.name === 'TimeoutError' ? 'O NAS não respondeu a tempo. Tenta outra vez.' : e.message, { bad: true });
 function button(text, fn, className) {
@@ -36,9 +36,17 @@ function button(text, fn, className) {
   b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { fail(e); } finally { b.disabled = false; } };
   return b;
 }
-function ask(text, yes) {
-  const d = $('ask'); $('askText').textContent = text; $('askYes').textContent = yes; d.returnValue = ''; d.showModal();
+function ask(text, yes, input) {
+  const d = $('ask'); $('askInput').hidden = !input; $('askInput').value = ''; $('askText').textContent = text; $('askYes').textContent = yes; d.returnValue = ''; d.showModal();
   return new Promise(done => { d.onclose = () => done(d.returnValue === 'yes'); $('askYes').onclick = () => d.close('yes'); $('askNo').onclick = () => d.close(''); });
+}
+async function steer(w) { // orientar: a um agente do plano, ou à missão inteira quando só há um
+  if (!await ask('O que queres dizer a «' + (w.turn_id && w.title ? w.title : missionName(w.chat_id)) + '»?', 'Enviar', true)) return;
+  const text = $('askInput').value.trim(); if (!text) return notice('Escreve primeiro a orientação.', { bad: true });
+  const key = Date.now() + '-' + Math.random();
+  if (w.turn_id) { await api('/api/chat/subchat/guide', { id: w.chat_id, turn_id: w.turn_id, node_id: w.id, text, request_id: key }); notice('Orientação entregue. O agente lê-a no próximo passo.'); }
+  else { const { chat } = await api('/api/chat/job?id=' + encodeURIComponent(w.chat_id)); await api('/api/chat/send', { id: w.chat_id, project: chat.execution_project || chat.project, engine: chat.engine || 'auto', text, images: [], docs: [], request_id: key, steer: true, async: true }); notice('Orientação enviada. A missão continua com ela.'); }
+  await refresh();
 }
 async function api(path, body) {
   const opts = { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(20000) };
@@ -63,7 +71,7 @@ const crewIn = id => ((snapshot || {}).workers || []).filter(w => w.room === id 
 const pcOn = () => !!local && local.state === 'available';
 const deviceOn = name => lights().some(e => e.name === name && e.state === 'on');
 
-const missionName = id => (((snapshot || {}).queue || []).find(q => q.chat_id === id && q.status === 'running') || {}).title || 'Missão';
+const missionName = id => (chats.find(c => c.id === id) || ((snapshot || {}).queue || []).find(q => q.chat_id === id && q.status === 'running') || {}).title || 'Missão';
 const current = w => ((live[w.chat_id] || {}).todos || []).filter(t => t.status === 'in_progress').map(t => t.text)[0];
 const clock = s => s < 60 ? Math.round(s) + ' s' : s < 3600 ? Math.floor(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min';
 function taskList(todos) { const l = node('ul', null, 'tasks'); l.append(...todos.map(t => node('li', t.text, t.status))); return l; }
@@ -293,7 +301,7 @@ function person(D, x, y, color, pose, t) {
   if (pose === 'work') { D(x + (t % 4 < 2 ? 0 : 9), y + 6, 1, 3, '#f6efe2'); }
 }
 function crewStep(id, t) {
-  const [rx, ry, rw, rh] = world.rooms[id], list = crew[id] || (crew[id] = []), jobs = crewIn(id), want = Math.max(1, Math.min(jobs.length, 8));
+  const [rx, ry, rw, rh] = world.rooms[id], list = crew[id] || (crew[id] = []), jobs = crewIn(id), want = Math.max(id === 'command' ? 0 : 1, Math.min(jobs.length, 8)); // no Comando, quem lá está sempre é o Maestro
   const aisle = rh - 14, spots = SPOTS[id];
   while (list.length < want) list.push({ x: rw / 2 + list.length * 14 - 20, y: aisle, wait: 0, tx: rw / 2 });
   list.length = want;
@@ -304,12 +312,169 @@ function crewStep(id, t) {
     // Anda pelo corredor da frente e só depois sobe ao posto, para não atravessar os móveis
     const far = Math.abs(p.x - tx) > 1.5; let pose = 'stand';
     if (far && p.y < aisle - 1) { p.y += 1.5; pose = 'walk'; } else if (far) { p.x += Math.sign(tx - p.x) * 1.5; pose = 'walk'; } else if (Math.abs(p.y - ty) > 1.5) { p.y += Math.sign(ty - p.y) * 1.5; pose = 'walk'; } else if (spot) pose = 'work';
-    p.pose = pose; p.busy = busy;
+    p.pose = pose; p.busy = busy; p.job = jobs[i];
   });
 }
-function drawCrew(D, t) {
-  for (const id in ROOMS) { const [rx, ry] = world.rooms[id]; for (const p of [...(crew[id] || [])].sort((a, b) => a.y - b.y)) { const x = rx + p.x, y = ry + p.y; person(D, x, y, ROOMS[id].color, p.pose, t); if (p.busy) { const bx = Math.round(x) + 6, by = Math.round(y) - 27; D(bx, by, 13, 8, '#0d0a08'); D(bx + 1, by + 1, 11, 6, ROOMS[id].color); for (let i = 0; i < 3; i++) D(bx + 3 + i * 3, by + (((t >> 2) % 3) === i ? 3 : 4), 1, 1, '#0d0a08'); } } }
+// ───────────────────────── O que os agentes fazem ─────────────────────────
+// Cada ação vem do registo público do próprio agente; aqui só ganha um desenho e um nome curto.
+const ICONS = {
+  read: ['.#####.', '.#...#.', '.#.#.#.', '.#...#.', '.#.#.#.', '.#...#.', '.#####.'],
+  edit: ['.....##', '....###', '...###.', '..###..', '.###...', '.##....', '#......'],
+  search: ['.###...', '#...#..', '#...#..', '#...#..', '.###...', '....##.', '.....##'],
+  cmd: ['#......', '.#.....', '..#....', '.#.....', '#......', '.......', '...####'],
+  test: ['.......', '......#', '.....##', '#...##.', '##.##..', '.###...', '..#....'],
+  git: ['...#...', '..###..', '.#####.', '...#...', '...#...', '.#...#.', '.#####.'],
+  tool: ['.##.##.', '.#...#.', '.##.##.', '..###..', '...#...', '...#...', '..###..'],
+  mail: ['.......', '#######', '##...##', '#.#.#.#', '#..#..#', '#######', '.......'],
+};
+const base_ = p => String(p || '').trim().split(/[\\/]/).pop().slice(0, 40);
+function act(e) {
+  const t = String((e || {}).text || '').split(/\n(?=(?:A (?:ler|editar|escrever|pesquisar|executar)|Alterações|Comando terminou|Ferramenta))/).pop(), i = t.indexOf(': '), head = i < 0 ? t : t.slice(0, i), rest = i < 0 ? '' : t.slice(i + 2);
+  if (/^A ler/.test(head)) return { icon: 'read', text: 'A ler ' + base_(rest) };
+  if (/^A (editar|escrever)/.test(head)) return { icon: 'edit', text: head + ' ' + base_(rest) };
+  if (/^Alterações/.test(head)) return { icon: 'edit', text: 'A editar ' + rest.split(', ').map(base_).slice(0, 2).join(' e ') };
+  if (/^A pesquisar/.test(head)) return { icon: 'search', text: 'A pesquisar ' + rest.split(' · ')[0].slice(0, 40) };
+  if (/omando/.test(head)) {
+    const c = rest.replace(/^\S*(?:ba)?sh -l?c\s+/, '').replace(/^["']|["']$/g, '').replace(/^cd \S+\s*(?:&&|;)\s*/, '').replace(/^timeout (?:-k \S+ )?\S+ /, '').replace(/\s+/g, ' ').trim();
+    if (/\b(unittest|pytest|vitest|playwright|node --check|npm (run )?test|selfcheck)\b/.test(c)) return { icon: 'test', text: 'A correr testes' };
+    if (/\bgit (commit|push|merge|add)\b|\bgh pr\b/.test(c)) return { icon: 'git', text: 'A guardar no git' };
+    if (/^(cat|sed -n|head|tail|less|wc|ls)\b/.test(c)) return { icon: 'read', text: 'A ler: ' + c.slice(0, 60) };
+    if (/^(rg|grep|find)\b/.test(c)) return { icon: 'search', text: 'A pesquisar: ' + c.slice(0, 60) };
+    return { icon: 'cmd', text: 'A correr: ' + c.slice(0, 60) };
+  }
+  return { icon: 'tool', text: rest ? 'A usar ' + rest.slice(0, 50) : t.replace(/^Ferramenta: ?/, 'A usar ').slice(0, 60) };
 }
+const lastAct = w => { const a = ((w || {}).acts || []).filter(e => e.kind === 'action').pop(); return a && act(a); };
+const agentName = w => (w.agent || w.model || 'Agente').replace(/^Motor · /, '');
+function icon(D, name, x, y, color) { ICONS[name].forEach((row, j) => { for (let i = 0; i < 7; i++) if (row[i] === '#') D(x + i, y + j, 1, 1, color); }); }
+
+// ── Entregas: quem passa trabalho a outro vai mesmo lá, pelos corredores ──
+let couriers = [], got = {};
+function route(from, to) {
+  const prev = { [from]: '' }, todo = [from];
+  for (const r of todo) for (const [a, b] of world.halls) { const n = a === r ? b : b === r ? a : ''; if (n && !(n in prev)) { prev[n] = r; todo.push(n); } }
+  const rooms = []; for (let r = to; r; r = prev[r]) rooms.unshift(r);
+  const pts = [], aisle = id => world.rooms[id][1] + world.rooms[id][3] - 14;
+  for (let i = 0; i + 1 < rooms.length; i++) {
+    const A = rooms[i], B = rooms[i + 1], [ax, ay, aw, ah] = world.rooms[A], [bx, by, bw, bh] = world.rooms[B], up = ay >= by + bh, down = by >= ay + ah;
+    if (!up && !down) { const y = Math.min(ay + ah, by + bh) - 32, right = bx > ax, x0 = right ? ax + aw - 18 : ax + 18, x1 = right ? bx + 18 : bx + bw - 18; pts.push([x0, aisle(A)], [x0, y], [x1, y], [x1, aisle(B)]); continue; }
+    const cx = Math.round((Math.max(ax, bx) + Math.min(ax + aw, bx + bw)) / 2), side = id => id === 'laboratory' ? cx - 44 : cx, low = down ? B : A, top = world.rooms[low][1] + WALL + 6;
+    const inside = [[cx, top], [side(low), top], [side(low), aisle(low)]], other = [cx, aisle(down ? A : B)];
+    pts.push(...(down ? [other, ...inside] : [...inside.reverse(), other]));
+  }
+  return pts;
+}
+function send(msg, room) {
+  const from = spot(msg.source), path = [...route(msg.source.room, room)], a = world.rooms[room]; path.push([a[0] + a[2] / 2, a[1] + a[3] - 14]);
+  const who = msg.source.name === 'Maestro' ? null : member(msg.source);
+  couriers.push({ x: from.x, y: from.y, path, room, who, color: ROOMS[msg.source.room].color, boss: msg.source.name === 'Maestro', home: [...path].reverse().slice(1).concat([[from.x, from.y]]), wait: 0 });
+}
+function courierStep(p) {
+  if (p.wait > 0) { p.pose = 'stand'; if (--p.wait === 0) { if (p.boss || p.back) p.gone = true; else { p.back = true; p.path = p.home; } } return; }
+  let step = p.boss ? 7 : p.back ? 7 : 5; p.pose = 'walk';
+  while (step > 0 && p.path.length) { const [tx, ty] = p.path[0], h = Math.hypot(tx - p.x, ty - p.y), m = Math.min(step, h); if (h > m) { p.x += (tx - p.x) / h * m; p.y += (ty - p.y) / h * m; } else { p.x = tx; p.y = ty; p.path.shift(); } step -= m || .5; }
+  if (!p.path.length) { p.wait = p.back ? 1 : 14; if (!p.back) got[p.room] = 30; }
+}
+function drawCourier(D, p, t) {
+  const x = Math.round(p.x), y = Math.round(p.y);
+  if (p.boss) { const b = Math.round(Math.sin(t / 2)); D(x - 5, y, 10, 2, '#0006'); D(x - 6, y - 15 + b, 12, 7, '#7a5a1e'); D(x - 5, y - 16 + b, 10, 7, '#f5c451'); D(x - 3, y - 14 + b, 6, 3, '#1b1713'); D(x - 2 + (t >> 2) % 4, y - 13 + b, 1, 1, '#fff3c0'); D(x - 9, y - 17 + b, 5, 1, t % 2 ? '#fff' : '#a8967b'); D(x + 4, y - 17 + b, 5, 1, t % 2 ? '#a8967b' : '#fff'); D(x - 4, y - 8 + b, 8, 5, '#eadfce'); D(x - 1, y - 7 + b, 2, 2, '#c5573e'); return; }
+  person(D, x, y, p.color, p.pose, t); if (!p.back) { D(x - 4, y - 9, 9, 7, '#eadfce'); D(x - 4, y - 9, 9, 1, '#fff'); D(x - 2, y - 7, 5, 1, p.color); D(x - 2, y - 5, 4, 1, '#8a7f70'); }
+}
+
+// ── O Maestro: rege a estação em frente à mesa do Comando ──
+const BOSS = ['...y.yy.y...', '...gggggg...', '..gyyyyyyg..', '..gkkkkkkg..', '..gkvkkvkg..', '..gkkkkkkg..', '...gggggg...', '.rrdywwydrr.', '.rRddwwddRr.', '.rRddyyddRr.', '.rRddddddRr.', '.rRddyyddRr.', '.rRddddddRr.', '.rR.dd.ddRr.', '..R.dd.ddR..', '...ggg.ggg..'];
+const INK = { g: '#d99a2b', y: '#ffdf8a', k: '#120d10', v: '#7ff0ff', r: '#8c2450', R: '#d1477c', d: '#3b2f5c', w: '#f6efe2' };
+const boss = { dx: 0, tx: 0, wait: 40, order: 0, x: 0, y: 0, busy: false };
+function bossStep() {
+  const [x, y, w] = world.rooms.command; boss.busy = ((snapshot || {}).workers || []).some(k => k.status === 'running') || !!playing;
+  if (boss.order > 0) boss.order--; else if (Math.abs(boss.tx - boss.dx) > 1) boss.dx += Math.sign(boss.tx - boss.dx); else if (--boss.wait <= 0) { boss.wait = 60 + Math.random() * 120; boss.tx = Math.round((Math.random() - .5) * 96); }
+  boss.x = x + w / 2 + boss.dx; boss.y = y + WALL + 97;
+}
+function drawBoss(D, t, c) {
+  const x = Math.round(boss.x) - 6, walk = !boss.order && Math.abs(boss.tx - boss.dx) > 1, y = Math.round(boss.y) - 16 - (walk && t % 4 < 2 ? 1 : 0), live_ = boss.busy || boss.order;
+  // Foco de luz que só ele tem
+  const lit = c.createRadialGradient(boss.x, boss.y - 6, 2, boss.x, boss.y - 6, 30); lit.addColorStop(0, live_ ? '#ffd98a70' : '#ffd98a40'); lit.addColorStop(1, '#ffd98a00'); c.fillStyle = lit; c.fillRect(boss.x - 30, boss.y - 36, 60, 60);
+  c.strokeStyle = live_ && t % 8 < 4 ? '#ffe9b0' : '#d99a2b'; c.lineWidth = 1; c.beginPath(); c.ellipse(Math.round(boss.x) + .5, Math.round(boss.y) + 1.5, 13, 4, 0, 0, 7); c.stroke();
+  D(x, y + 16, 12, 2, '#0008'); BOSS.forEach((row, j) => { for (let i = 0; i < 12; i++) if (INK[row[i]]) D(x + i, y + j, 1, 1, INK[row[i]]); });
+  const beat = live_ ? Math.round(Math.sin(t / 2.2) * 3) : 3, ly = y + 7 + beat, ry = y + 7 - beat; // braços; a batuta vai na mão direita
+  D(x - 1, Math.min(y + 8, ly), 2, Math.abs(ly - y - 8) + 2, INK.d); D(x - 2, ly - 1, 2, 2, INK.w); D(x + 11, Math.min(y + 8, ry), 2, Math.abs(ry - y - 8) + 2, INK.d); D(x + 12, ry - 1, 2, 2, INK.w);
+  for (let i = 1; i < 7; i++) D(x + 13 + i, ry - 1 - i, 1, 1, '#fff3c0');
+  if (live_) { D(x + 19, ry - 9, 3, 3, t % 4 < 2 ? '#fff' : '#ffdf8a'); for (let i = 0; i < 3; i++) { const a = (t + i * 13) % 40, nx = x + 6 + Math.round(Math.sin((t + i * 30) / 9) * 14), ny = y - 4 - (a >> 1); if (a < 34) { D(nx, ny, 2, 2, '#ffdf8a'); D(nx + 1, ny - 4, 1, 4, '#ffdf8a'); D(nx + 2, ny - 4, 1, 1, '#ffdf8a'); } } }
+}
+
+// ── Balões e etiquetas, por cima do desenho ──
+let balloons = [], tags = {};
+const plain = s => String(s || '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`#>|]+/g, '').replace(/^\s*[-•]\s+/gm, '').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+const gist = (s, n = 130) => { const t = plain(s).replace(/\n/g, ' · '); if (t.length <= n) return t; return t.slice(0, n).replace(/\s+\S*$/, '') + '…'; };
+const member = who => (crew[who.room] || [])[Math.max(0, crewIn(who.room).findIndex(w => w.id === who.node))];
+function spot(who) { // onde está quem fala
+  if (who.name === 'Maestro') return boss; const r = world.rooms[who.room]; if (who.name === 'Hubert') return { x: r[0] + r[2] / 2, y: r[1] + WALL + 48 };
+  const p = member(who), away = p && couriers.find(c => c.who === p); if (away) return away; return p ? { x: r[0] + p.x, y: r[1] + p.y } : { x: r[0] + r[2] / 2, y: r[1] + r[3] - 20 };
+}
+function speak(who, to, text, id) {
+  balloons = balloons.filter(b => b.key !== who.name + who.room + (who.node || '') || b.el.remove()); while (balloons.length >= (small() ? 1 : 3)) balloons.shift().el.remove();
+  const el = node('div', null, 'balloon'), head = node('b', who.name + (to ? ' para ' + to : '')); head.style.color = who.name === 'Maestro' ? '#f5c451' : who.name === 'Hubert' ? '#fff' : ROOMS[who.room].color; const short = gist(text, small() ? 80 : 130); el.append(head, node('span', short)); $('talk').append(el);
+  balloons.push({ el, who, id, key: who.name + who.room + (who.node || ''), until: Date.now() + 4500 + short.length * 45 }); paint();
+}
+function placeTalk() {
+  const at = (el, x, y, dy) => { const w = el.offsetWidth / 2 + 6, h = el.offsetHeight; el.style.transform = `translate(${Math.round(Math.max(w, Math.min(innerWidth - w, cam.x + x * cam.s)))}px,${Math.round(Math.max(h + 54, cam.y + (y + dy) * cam.s))}px) translate(-50%,-100%)`; };
+  for (const b of balloons) { const p = spot(b.who); at(b.el, p.x, p.y, -30); }
+  const m = $('maestro'); m.style.transform = `translate(${Math.round(cam.x + boss.x * cam.s)}px,${Math.round(cam.y + (boss.y + 4) * cam.s)}px) translateX(-50%)`;
+  m.hidden = cam.s < 1; const seen = {};
+  if (cam.s >= 2.2) for (const id of selected ? [selected] : Object.keys(ROOMS)) crewIn(id).slice(0, 8).forEach((w, i) => { const p = (crew[id] || [])[i], a = lastAct(w); if (!p) return; const k = w.chat_id + w.id; seen[k] = 1; const el = tags[k] || (tags[k] = $('talk').appendChild(node('div', null, 'tag'))), text = agentName(w) + (a ? ': ' + a.text : ''); if (el.textContent !== text) el.textContent = text; el.hidden = balloons.some(b => b.who.node && b.who.node === w.id); at(el, world.rooms[id][0] + p.x, world.rooms[id][1] + p.y, -30); });
+  for (const k in tags) if (!seen[k]) { tags[k].remove(); delete tags[k]; }
+}
+
+// ── Conversas: o que cada um disse, ao vivo ou revisto ──
+let missions = [], mind = { now: '', thoughts: [] }, said = null, script = [], playing = null, replay = '';
+const key_ = (a, b) => a + ':' + b;
+function play(m) {
+  playing = { until: Date.now() + (calm ? 5000 : 3500), m }; const to = [...new Set((m.to || []).map(x => x.name))];
+  speak(m.source, to.join(' e '), m.kind === 'order' ? m.text.split('\n')[0] : m.text, m.id); if (m.source.name === 'Maestro') boss.order = 30;
+  if (!calm) for (const room of [...new Set((m.to || []).map(x => x.room))].filter(r => r !== m.source.room).slice(0, 3)) send(m, room);
+}
+function stage() { // uma fala de cada vez: a seguinte espera que a entrega chegue
+  const now = Date.now(); for (const b of balloons.filter(b => b.until < now)) { b.el.remove(); balloons.splice(balloons.indexOf(b), 1); }
+  if (playing) for (const b of balloons) if (b.id === playing.m.id) b.until = Math.max(b.until, now + 1500);
+  if (playing && now > playing.until && !couriers.some(c => !c.back && c.path.length)) playing = null;
+  if (!playing && script.length) play(script.shift()); else if (!playing && replay) { replay = ''; notice('Fim da repetição.'); }
+}
+function rewatch(m) { closePanel(); script = [...m.messages]; replay = m.id; playing = null; couriers = []; look(''); notice('A rever uma missão já feita.', { label: 'Parar', keep: true, run: () => { script = []; replay = ''; playing = null; couriers = []; $('notice').hidden = true; } }); }
+async function refreshTalk() {
+  const [t, th] = await Promise.all([api('/api/station/talk').catch(() => null), api('/api/orchestrator/thoughts').catch(() => null)]);
+  if (t) missions = t.missions || []; if (th) mind = th;
+  const lines = [...missions.flatMap(m => m.messages.map(x => ({ ...x, running: m.running }))),
+    ...(mind.thoughts || []).map(x => ({ id: key_('t', x.ts), ts: x.ts, source: { name: 'Maestro', room: 'command' }, to: [], kind: 'thought', text: '«' + x.req + '»: ' + x.text })),
+    ...((snapshot || {}).workers || []).flatMap(w => (w.acts || []).filter(a => a.kind === 'update').map(a => ({ id: key_(w.chat_id + w.id, a.ts), ts: a.ts, source: { name: agentName(w), room: w.room, node: w.id }, to: [], kind: 'update', text: a.text, running: true })))].sort((a, b) => a.ts - b.ts);
+  const first = !said, fresh = lines.filter(l => !first && !said.has(l.id) && l.ts > Date.now() / 1000 - 180); said = new Set(lines.map(l => l.id));
+  if (!replay) script.push(...(first ? lines.filter(l => l.running).slice(-1) : fresh)); script.splice(0, replay ? 0 : Math.max(0, script.length - 6));
+  render();
+}
+const KIND = { ask: 'Pedido', plan: 'Plano', order: 'Tarefa', result: 'Resultado', error: 'Falhou', guide: 'Orientação' };
+const hour = ts => new Date(ts * 1000).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+function line(m) {
+  const e = node('button', null, 'msg'), head = node('span', null, 'msg-head'), who = node('b', m.source.name); e.type = 'button'; e.dataset.kind = m.kind; who.style.color = m.source.name === 'Maestro' ? '#f5c451' : m.source.name === 'Hubert' ? '#fff' : ROOMS[m.source.room].color;
+  const to = [...new Set((m.to || []).map(x => x.name + (x.node ? ' (' + ROOMS[x.room].name + ')' : '')))]; head.append(who, node('span', 'para ' + to.join(', '))); e.append(head, node('span', plain(m.text), 'msg-text'), node('small', KIND[m.kind] + ' · ' + hour(m.ts)));
+  e.setAttribute('aria-expanded', 'false'); e.onclick = () => e.setAttribute('aria-expanded', String(e.getAttribute('aria-expanded') !== 'true')); return e;
+}
+function drawTalk() {
+  if (panel !== 'talk') return; $('mindNow').textContent = mind.now ? mind.now[0].toUpperCase() + mind.now.slice(1) + '.' : 'A consultar…';
+  fill('mind', (mind.thoughts || []).slice(0, 4), x => item(x.text[0].toUpperCase() + x.text.slice(1), ['«' + x.req + '» · ' + hour(x.ts)]), 'Sem decisões desde que o Maestro arrancou.');
+  fill('dialogues', missions.map(({ ts, ...m }) => m), m => {
+    const d = node('details'), s = node('summary'), when = m.messages.length ? new Date(m.messages[0].ts * 1000).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' }) : ''; d.open = m.running || !!(openTalks[m.id]); d.ontoggle = () => { openTalks[m.id] = d.open; };
+    s.append(node('strong', gist(m.title, 90)), node('small', (m.running ? 'A decorrer' : when) + ' · ' + new Set(m.messages.filter(x => x.kind === 'order').map(x => x.to[0].node)).size + ' tarefas')); d.append(s);
+    const row = actions(); if (m.messages.length) row.append(button('Rever na estação', () => rewatch(m), 'primary')); if (m.chat_id) row.append(button('Ver conversa', () => openChat(m.chat_id))); d.append(row, ...m.messages.map(line)); return d;
+  }, 'Ainda não houve missões com vários agentes.');
+}
+const openTalks = {};
+
+function drawCrew(D, t) {
+  for (const p of couriers) if (!p.boss) drawCourier(D, p, t);
+  const away = new Set(couriers.map(p => p.who)); // quem foi entregar trabalho deixou o posto
+  for (const id in ROOMS) { const [rx, ry] = world.rooms[id]; for (const p of (crew[id] || []).filter(p => !away.has(p)).sort((a, b) => a.y - b.y)) { const x = rx + p.x, y = ry + p.y; person(D, x, y, ROOMS[id].color, p.pose, t); const mail = got[id] > 0 && p === crew[id][0]; if (p.busy || mail) { const bx = Math.round(x) + 5, by = Math.round(y) - 30, a = mail ? { icon: 'mail' } : lastAct(p.job); D(bx, by, 13, 12, '#0d0a08'); D(bx + 1, by + 1, 11, 10, ROOMS[id].color); D(bx, by + 12, 3, 2, '#0d0a08'); if (a) icon(D, a.icon, bx + 3, by + 2 + (t % 12 < 6 ? 0 : 1), '#0d0a08'); else for (let i = 0; i < 3; i++) D(bx + 3 + i * 3, by + (((t >> 2) % 3) === i ? 4 : 5), 2, 2, '#0d0a08'); } } }
+}
+
+function lifeStep() { bossStep(); for (const id in got) if (got[id] > 0) got[id]--; couriers.forEach(courierStep); couriers = couriers.filter(p => !p.gone); }
 
 function drawWorld(t) {
   const c = frame.getContext('2d'), D = painter(c);
@@ -319,7 +484,8 @@ function drawWorld(t) {
   const l = light.getContext('2d'); l.globalCompositeOperation = 'source-over'; l.fillStyle = '#a39a98'; l.fillRect(0, 0, light.width, light.height); l.globalCompositeOperation = 'lighter';
   for (const g of glows) { const v = g.on(); if (!v) continue; const x = g.x / 4, y = g.y / 4, r = g.r / 4, a = l.createRadialGradient(x, y, 0, x, y, r); l.globalAlpha = .6 * v; a.addColorStop(0, g.color); a.addColorStop(1, '#0000'); l.fillStyle = a; l.fillRect(x - r, y - r, r * 2, r * 2); }
   l.globalAlpha = 1;
-  c.globalCompositeOperation = 'multiply'; c.imageSmoothingEnabled = true; c.drawImage(light, 0, 0, world.w, world.h);
+  c.globalCompositeOperation = 'multiply'; c.imageSmoothingEnabled = true; c.drawImage(light, 0, 0, world.w, world.h); c.globalCompositeOperation = 'source-over';
+  drawBoss(D, t, c); for (const p of couriers) if (p.boss) drawCourier(D, p, t); // têm luz própria
   c.globalCompositeOperation = 'destination-in'; c.drawImage(base, 0, 0); c.globalCompositeOperation = 'source-over';
 }
 
@@ -349,6 +515,7 @@ function paint() {
   S.setTransform(d, 0, 0, d, 0, 0); S.imageSmoothingEnabled = false; S.drawImage(sky, 0, 0, innerWidth, innerHeight); S.drawImage(frame, cam.x, cam.y, world.w * cam.s, world.h * cam.s);
   if (selected) { const [x, y, w, h] = world.rooms[selected]; S.save(); S.translate(cam.x, cam.y); S.scale(cam.s, cam.s); octagon(S, x - 1, y - 1, w + 2, h + 2, CUT); S.strokeStyle = ROOMS[selected].color; S.lineWidth = 1; S.stroke(); S.restore(); }
   for (const b of $('labels').children) { const [x, y, w, h] = world.rooms[b.dataset.room]; b.style.transform = `translate(${Math.round(cam.x + (x + w / 2) * cam.s)}px,${Math.round(cam.y + (y + h + 3) * cam.s)}px) translateX(-50%)`; }
+  placeTalk();
 }
 const roomAt = (px, py) => { const x = (px - cam.x) / cam.s, y = (py - cam.y) / cam.s; return Object.keys(ROOMS).find(id => { const r = world.rooms[id]; return x > r[0] && x < r[0] + r[2] && y > r[1] && y < r[1] + r[3] + HULL; }); };
 const fingers = new Map(); let moved = 0, gap = 0;
@@ -364,19 +531,19 @@ screen.onpointerup = screen.onpointercancel = e => { const click = e.type === 'p
 screen.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0015), e.clientX, e.clientY); }, { passive: false });
 $('zoomIn').onclick = () => zoom(1.35); $('zoomOut').onclick = () => zoom(1 / 1.35);
 $('all').onclick = () => { closePanel(); look(''); };
-let shape = ''; addEventListener('resize', () => { drawSky(); const was = world; if ((innerWidth / innerHeight < .85 ? TALL : WIDE) !== was) { crew = {}; build(); drawWorld(tick); } const now = innerWidth + 'x' + innerHeight; if (now !== shape) { shape = now; look(selected, true); } });
+let shape = ''; addEventListener('resize', () => { drawSky(); const was = world; if ((innerWidth / innerHeight < .85 ? TALL : WIDE) !== was) { crew = {}; couriers = []; build(); drawWorld(tick); } const now = innerWidth + 'x' + innerHeight; if (now !== shape) { shape = now; look(selected, true); } });
 
 // Só pinta quando há movimento: 12 quadros/s, parado com o separador escondido
 let lastStep = 0;
 function loop(now) {
   requestAnimationFrame(loop); if (document.hidden) return; let dirty = false;
   if (goal) { const k = .2; for (const p of ['x', 'y', 's']) cam[p] += (goal[p] - cam[p]) * k; if (Math.abs(goal.s - cam.s) < .002 && Math.abs(goal.x - cam.x) + Math.abs(goal.y - cam.y) < .6) { cam = goal; goal = null; } dirty = true; }
-  if (now - lastStep > (calm ? 1000 : 83)) { lastStep = now; if (!calm) tick++; for (const id in ROOMS) for (let i = 0; i < (calm ? 400 : 1); i++) crewStep(id, tick); drawWorld(tick); dirty = true; }
+  if (now - lastStep > (calm ? 1000 : 83)) { lastStep = now; if (!calm) tick++; for (const id in ROOMS) for (let i = 0; i < (calm ? 400 : 1); i++) crewStep(id, tick); lifeStep(); stage(); drawWorld(tick); dirty = true; }
   if (dirty) paint();
 }
 
 // ───────────────────────── Painel lateral ─────────────────────────
-const TITLES = { mission: 'Nova missão', queue: 'Fila de trabalho', routines: 'Rotinas', crew: 'Chat local' };
+const TITLES = { mission: 'Nova missão', queue: 'Fila de trabalho', routines: 'Rotinas', crew: 'Chat local', talk: 'Conversas' };
 let opener = null;
 function openPanel(name, { focus = true } = {}) {
   if (!panel) opener = document.activeElement; panel = name; $('drawer').hidden = false;
@@ -385,7 +552,7 @@ function openPanel(name, { focus = true } = {}) {
   if (name !== 'room') selected = '';
   $('drawerTitle').textContent = name === 'room' ? ROOMS[selected].name : TITLES[name]; $('drawer').scrollTop = 0;
   render(true); if (focus) $('drawerTitle').focus({ preventScroll: true });
-  if (name === 'routines') loadRoutines(); if (name === 'crew') { loadProfiles(); loadLocal(); }
+  if (name === 'routines') loadRoutines(); if (name === 'talk') refreshTalk(); if (name === 'crew') { loadProfiles(); loadLocal(); }
   if (name !== 'room' && !free) look('');
 }
 function closePanel() { if (!panel) return; panel = ''; selected = ''; $('drawer').hidden = true; for (const b of document.querySelectorAll('[data-open]')) b.setAttribute('aria-expanded', 'false'); if (opener && opener.isConnected) opener.focus({ preventScroll: true }); render(); look(''); }
@@ -399,7 +566,7 @@ function newMission(project) { if (project && [...$('project').options].some(o =
 $('close').onclick = closePanel;
 addEventListener('keydown', e => { if (e.key === 'Escape' && panel && !$('ask').open) closePanel(); });
 for (const b of document.querySelectorAll('[data-open]')) b.onclick = () => panel === b.dataset.open ? closePanel() : b.dataset.open === 'mission' ? newMission() : openPanel(b.dataset.open);
-$('gActive').onclick = $('gWaiting').onclick = () => openPanel('queue'); $('gLocal').onclick = () => openRoom('laboratory');
+$('gActive').onclick = $('gWaiting').onclick = () => openPanel('queue'); $('maestro').onclick = () => openPanel('talk'); $('gLocal').onclick = () => openRoom('laboratory');
 
 for (const id in ROOMS) { const b = node('button'); b.type = 'button'; b.dataset.room = id; b.append(node('strong', ROOMS[id].name), node('span', '…')); b.onclick = () => openRoom(id); $('labels').append(b); }
 
@@ -417,21 +584,25 @@ function render(force) {
   for (const b of $('labels').children) { const id = b.dataset.room; b.lastChild.textContent = snapshot ? roomLine(id) : '…'; b.setAttribute('aria-pressed', String(selected === id)); b.dataset.active = String(crewIn(id).length > 0); b.dataset.bad = String(id === 'nas' && containers().some(sick)); }
   if (!snapshot) return;
   const waiting = queue.filter(q => q.status === 'queued').length, stuck = queue.filter(q => q.status !== 'running').length;
-  drawMissions(all);
+  drawMissions(all); drawTalk();
   $('active').textContent = all.filter(w => w.status === 'running').length; $('waiting').textContent = waiting; $('queueBadge').hidden = !stuck; $('queueBadge').textContent = stuck;
   $('queueState').textContent = snapshot.paused ? 'Em pausa. As missões novas ficam à espera.' : 'Ativa. As missões arrancam sozinhas.'; $('pause').textContent = snapshot.paused ? 'Retomar fila' : 'Pausar fila';
   if (panel === 'queue') fill('queue', queue, q => {
     const e = item(q.title || 'Missão', [q.status === 'running' ? '' : REASON[q.reason] || (/ /.test(q.reason) ? q.reason : '')], q.status), row = actions(); if (q.chat_id) row.append(button('Ver conversa', () => openChat(q.chat_id)));
     if (['interrupted', 'stopped'].includes(q.status)) row.append(button('Retomar', async () => { await api('/api/chat/queue/retry', { task_id: q.id }); notice('Missão de volta à fila.'); await refresh(); }));
     if (['queued', 'interrupted'].includes(q.status)) row.append(button('Cancelar', async () => { if (await ask('Cancelar «' + q.title + '»?', 'Cancelar missão')) { await api('/api/chat/queue/cancel', { task_id: q.id }); notice('Missão cancelada.'); await refresh(); } }));
-    if (q.status === 'running') row.append(button('Parar', async () => { if (await ask('Parar «' + q.title + '»? O trabalho feito até agora fica na conversa.', 'Parar missão')) { await api('/api/chat/stop', { id: q.chat_id }); notice('Missão parada.'); await refresh(); } }));
+    if (q.status === 'queued') row.append(button('Avançar já', async () => { if (await ask('Correr «' + q.title + '» já, à frente das outras?', 'Avançar já')) { await api('/api/chat/queue/force', { task_id: q.id }); notice('Missão a avançar.'); await refresh(); } }));
+    if (q.status === 'running') row.append(button('Orientar', () => steer(q)), button('Parar', async () => { if (await ask('Parar «' + q.title + '»? O trabalho feito até agora fica na conversa.', 'Parar missão')) { await api('/api/chat/stop', { id: q.chat_id }); notice('Missão parada.'); await refresh(); } }));
     e.append(row); return e;
   }, 'Não há missões à espera nem a correr.');
   if (panel !== 'room') return;
   fill('workers', all.filter(w => w.room === selected).map(w => ({ ...w, live: w.status === 'running' ? live[w.chat_id] : null })), w => {
     const deps = (w.depends_on || []).map(d => (all.find(o => o.id === d && o.chat_id === w.chat_id) || {}).title || d);
     const l = w.live, named = w.title && w.title !== w.model;
-    const e = item(named ? w.title : missionName(w.chat_id), [w.model, l && l.note ? '' : w.status === 'running' ? w.step : '', deps.length ? 'Começa depois de: ' + deps.join(', ') : ''], w.status); if (l && l.note) e.append(node('p', l.note, 'now')); if (l && l.todos.length) e.append(taskList(l.todos)); if (w.chat_id) e.append(actions(button('Ver conversa', () => openChat(w.chat_id)))); return e;
+    const e = item(named ? w.title : missionName(w.chat_id), [w.model.replace(/^Motor · /, ''), (l && l.note) || (w.acts || []).length ? '' : w.status === 'running' ? w.step : '', deps.length ? 'Começa depois de: ' + deps.join(', ') : ''], w.status); if (l && l.note) e.append(node('p', plain(l.note), 'now')); if (l && l.todos.length) e.append(taskList(l.todos)); 
+    const did = (w.acts || []).filter(a => a.kind === 'action').map(a => ({ ...act(a), ts: a.ts })).filter((a, i, all_) => !i || a.text !== all_[i - 1].text).slice(-6).reverse();
+    if (did.length) { const l_ = node('ul', null, 'did'); for (const a of did) { const li = node('li', a.text); li.prepend(node('time', hour(a.ts))); l_.append(li); } e.append(l_); }
+    if (w.chat_id) { const row = actions(button('Ver conversa', () => openChat(w.chat_id))); if (['running', 'pending'].includes(w.status)) row.append(button('Orientar', () => steer(w))); if (w.status === 'running') row.append(button('Parar missão', async () => { if (await ask('Parar «' + missionName(w.chat_id) + '»? O trabalho feito até agora fica na conversa.', 'Parar missão')) { await api('/api/chat/stop', { id: w.chat_id }); notice('Missão parada.'); await refresh(); } })); e.append(row); } return e;
   }, 'Ninguém está a trabalhar nesta sala.');
   const extra = [{ id: selected, chats: selected === 'command' ? chats : [], local: selected === 'laboratory' ? local : null }];
   fill('roomExtra', extra, () => {
@@ -452,8 +623,9 @@ async function refresh() {
 function drawMissions(all) { // cartões à esquerda: uma missão por conversa a correr
   const ids = [...new Set(all.filter(w => w.status === 'running').map(w => w.chat_id))].slice(0, 3), was = $('missions').hidden;
   $('missions').hidden = !ids.length || !!panel;
-  fill('missions', ids.map(id => { const w = all.find(x => x.chat_id === id && x.status === 'running'), l = live[id] || {}; return { id, room: w.room, name: missionName(id), model: w.model, note: l.note, todos: l.todos || [], time: l.since ? clock((Date.now() - l.since) / 1000) : '' }; }), m => {
+  fill('missions', ids.map(id => { const w = all.find(x => x.chat_id === id && x.status === 'running'), l = live[id] || {}; return { id, room: w.room, name: missionName(id), model: agentName(w), doing: (lastAct(w) || {}).text, note: l.note, todos: l.todos || [], time: l.since ? clock((Date.now() - l.since) / 1000) : '' }; }), m => {
     const b = node('button', null, 'card'); b.type = 'button'; b.append(node('strong', m.name)); if (m.todos.length) b.append(taskList(m.todos.slice(0, 6))); else if (m.note) b.append(node('span', m.note));
+    if (m.doing) b.append(node('span', m.doing, 'doing'));
     b.append(node('small', [m.model, m.time].filter(Boolean).join(' · '))); b.onclick = () => openRoom(m.room); return b;
   }, '');
   if (was !== $('missions').hidden && !panel && !free) look('');
@@ -466,7 +638,7 @@ async function refreshLive() { // o mesmo estado ao vivo que a conversa mostra
     const since = Date.now() - j.elapsed_s * 1000, old = (live[id] || {}).since;
     next[id] = { todos: (j.todos || []).map(({ text, status }) => ({ text, status })), note: note ? note.text.slice(0, 280) : '', since: old && Math.abs(old - since) < 5000 ? old : since };
   } catch { if (live[id]) next[id] = live[id]; } }));
-  live = next; render();
+  live = next; if (ids.some(id => !chats.some(c => c.id === id))) await loadChats(); render();
 }
 $('pause').onclick = async () => { const b = $('pause'); b.disabled = true; try { const paused = !snapshot.paused; await api('/api/queue/policy', { paused }); notice(paused ? 'Fila em pausa.' : 'Fila retomada.'); snapshot.paused = paused; render(); } catch (e) { fail(e); } finally { b.disabled = online === false; } };
 async function loadChats() { try { chats = ((await api('/api/chats')).chats || []).filter(c => !c.archived).sort((a, b) => b.updated_at - a.updated_at).slice(0, 6).map(({ id, title, updated_at }) => ({ id, title, updated_at })); render(); } catch (e) { fail(e); } }
@@ -546,7 +718,11 @@ function renderInventory() {
     const h = d.host || {}; if (h.memory_total) out.push(metric('Memória', bytes(h.memory_available) + ' livres de ' + bytes(h.memory_total), 100 * (1 - h.memory_available / h.memory_total)));
     for (const s of d.storage || []) out.push(metric(s.mount === '/' ? 'Disco do sistema' : s.mount.replace(/^\/srv\//, ''), bytes(s.available) + ' livres de ' + bytes(s.total), 100 * (1 - s.available / s.total)));
     out.push(node('h2', 'Contentores')); const rank = c => sick(c) ? 0 : c.state === 'running' ? 2 : 1;
-    for (const c of [...(d.containers || [])].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))) out.push(item(c.name, [sick(c) ? 'Com problemas: ' + c.status : c.state === 'running' ? 'A correr' : 'Parado (' + c.status + ')']));
+    for (const c of [...(d.containers || [])].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))) {
+      const up = c.state === 'running', e = item(c.name, [sick(c) ? 'Com problemas: ' + c.status : up ? 'A correr' : 'Parado (' + c.status + ')']), log = node('pre'); log.hidden = true;
+      e.append(actions(button(up ? 'Reiniciar' : 'Arrancar', async () => { if (!await ask((up ? 'Reiniciar «' : 'Arrancar «') + c.name + '»?', up ? 'Reiniciar' : 'Arrancar')) return; await api('/api/container/action', { name: c.name, action: 'restart' }); notice('«' + c.name + '» a arrancar.'); setTimeout(() => loadInventory('nas'), 3000); }),
+        button('Registos', async () => { if (log.hidden) log.textContent = (await api('/api/container/action', { name: c.name, action: 'logs' })).output; log.hidden = !log.hidden; })), log); out.push(e);
+    }
     for (const v of Object.values(d.errors || {})) out.push(node('p', v, 'muted'));
   } else {
     for (const x of d.queue || []) out.push(metric(x.title || 'Sem título', [x.status_label || x.status, x.timeleft].filter(Boolean).join(' · '), Number(x.progress || 0)));
@@ -566,7 +742,7 @@ $('refreshInventory').onclick = async () => { const b = $('refreshInventory'); b
 
 // ───────────────────────── Arranque ─────────────────────────
 drawSky(); build(); drawWorld(0); shape = innerWidth + 'x' + innerHeight; look('', true); requestAnimationFrame(loop);
-refresh().then(refreshLive); loadLocal(); loadInventory('home'); loadInventory('nas'); loadInventory('media');
+refresh().then(() => { refreshLive(); refreshTalk(); }); loadLocal(); loadInventory('home'); loadInventory('nas'); loadInventory('media');
 api('/api/folders').then(d => { for (const f of d.folders || []) if (f.id === 'nas') $('project').options[0].textContent = f.name; else if (f.id) $('project').add(new Option(f.name, f.id)); }).catch(() => {});
 const every = (ms, fn) => setInterval(() => { if (!document.hidden) fn(); }, ms);
-every(4000, refresh); every(6000, refreshLive); every(15000, loadLocal); every(15000, () => loadInventory('home')); every(60000, () => loadInventory('nas')); every(300000, () => loadInventory('media'));
+every(4000, refresh); every(6000, refreshLive); every(5000, refreshTalk); every(15000, loadLocal); every(15000, () => loadInventory('home')); every(60000, () => loadInventory('nas')); every(300000, () => loadInventory('media'));

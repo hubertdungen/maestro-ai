@@ -9,8 +9,12 @@ const now = Date.now() / 1000;
 const DATA = {
   '/api/station': { schema_version: 1, paused: false, checked_at: now,
     queue: [{ id: 'q1', chat_id: 'c1', status: 'queued', reason: 'evaluating', title: 'Em fila' }, { id: 'q2', chat_id: 'c2', status: 'interrupted', reason: 'interrupted', title: 'Interrompida' }, { id: 'q3', chat_id: 'c3', status: 'running', reason: '', title: 'A correr' }],
-    workers: [{ chat_id: 'c3', id: 'w', title: 'Escrever código', status: 'running', model: 'codex', room: 'engineering', step: '', depends_on: [] }] },
+    workers: [{ chat_id: 'c3', id: 'w', title: 'Escrever código', status: 'running', model: 'codex', room: 'engineering', agent: 'Codex', turn_id: 't3', acts: [{ kind: 'action', ts: now, text: "A executar comando: /bin/bash -lc 'python3 -m unittest'" }], step: '', depends_on: [] }] },
   '/api/chat/job': { job: { status: 'running', elapsed_s: 65, todos: [{ text: 'Ler o código', status: 'completed' }, { text: 'Corrigir o erro', status: 'in_progress' }], progress_events: [{ kind: 'update', text: 'Encontrei a causa.' }] } },
+  '/api/station/talk': { missions: [{ id: 'm1', chat_id: 'c8', title: 'Corrigir o turno', running: false, ts: now, messages: [
+    { id: 'm1:1', ts: now - 900, source: { name: 'Maestro', room: 'command' }, to: [{ name: 'DeepSeek', room: 'research', node: 'a' }], kind: 'order', text: 'Procurar a causa\nSó leitura' },
+    { id: 'm1:2', ts: now - 800, source: { name: 'DeepSeek', room: 'research', node: 'a' }, to: [{ name: 'Codex', room: 'engineering', node: 'b' }], kind: 'result', text: '**Está** no turno.' }] }] },
+  '/api/orchestrator/thoughts': { now: '1 a correr', thoughts: [{ ts: now - 900, req: 'Corrigir', text: 'escolhi Codex: livre' }] },
   '/api/schedules': { schedules: [{ id: 's1', name: 'Legado', kind: 'maestro_prompt', time_hhmm: '09:00', target: 'Ver discos', enabled: true, last_result: 'Executado pelo Maestro' }, { id: 's2', name: 'Real', kind: 'maestro_prompt', time_hhmm: '10:00', target: 'Resumo', enabled: true, execute_real: true, last_result: 'Missão queued · chat-abc' }, { id: 's3', name: 'Antiga', kind: 'ha_check', time_hhmm: '02:00', target: 'x', enabled: true }] },
   '/api/local/status': { state: 'available', reason: '', models: [{ name: 'qwen:4b', size: 3e9 }], busy: false, game_mode: false },
   '/api/local/assistants': { assistants: [{ id: 'a1', name: 'Ajudante', system: 'Ajuda', model_id: 'local:qwen:4b', memory: true }] },
@@ -24,7 +28,7 @@ const DATA = {
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   try {
-    for (const mobile of [false, true]) {
+    for (const mobile of process.argv[2] ? [process.argv[2] === 'movel'] : [false, true]) {
       const page = await (await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 } })).newPage();
       page.setDefaultTimeout(5000);
       const errors = []; let posts = [], down = false; page.on('pageerror', e => errors.push(e.stack));
@@ -53,6 +57,17 @@ const DATA = {
       else await page.locator('#labels [data-room=engineering]').click();
       assert.match(await page.locator('#workers').innerText(), /Encontrei a causa[\s\S]*Ler o código[\s\S]*Corrigir o erro/); await shut();
 
+      // Orientar um agente do plano, e ver as ações dele
+      await page.locator('#labels [data-room=engineering]').click(); assert.match(await page.locator('#workers .did').innerText(), /A correr testes/);
+      await btn('Orientar').click(); await page.fill('#askInput', 'Vê o y'); await yes(); await sent('/api/chat/subchat/guide', b => b.turn_id === 't3' && b.node_id === 'w' && b.text === 'Vê o y'); await said('entregue'); await shut();
+
+      // Conversas: registo, leitura completa e repetição na estação, com quem fala e a quem
+      await dock('talk'); await page.getByText('Escolhi Codex: livre').waitFor(); await page.locator('details summary').click();
+      const msg = page.locator('.msg').nth(1); assert.match(await msg.innerText(), /DeepSeek[\s\S]*Codex \(Engenharia\)[\s\S]*Está no turno/); await msg.click(); assert.equal(await msg.getAttribute('aria-expanded'), 'true');
+      await btn('Rever na estação').click(); assert.ok(await page.locator('#drawer').isHidden());
+      await page.locator('.balloon', { hasText: 'Maestro para DeepSeek' }).waitFor(); await page.locator('.balloon', { hasText: 'DeepSeek para Codex' }).waitFor({ timeout: 20000 });
+      await page.locator('#noticeAction').click(); assert.ok(await page.locator('#notice').isHidden());
+
       // Todas as salas abrem, com título e explicação
       for (const id of ['command', 'research', 'engineering', 'security', 'laboratory', 'archive', 'home', 'nas', 'media']) {
         await page.locator(`#labels [data-room=${id}]`).click(); assert.ok((await page.locator('#roomAbout').innerText()).length > 20, id);
@@ -69,6 +84,7 @@ const DATA = {
       await btn('Retomar').click(); await sent('/api/chat/queue/retry', b => b.task_id === 'q2'); await said('volta à fila');
       await btn('Cancelar').click(); await page.locator('#askNo').click(); await page.waitForTimeout(150); assert.equal(posts.length, 0);
       await btn('Cancelar').click(); await yes(); await sent('/api/chat/queue/cancel', b => b.task_id === 'q1');
+      await btn('Avançar já').click(); await yes(); await sent('/api/chat/queue/force', b => b.task_id === 'q1');
       await btn('Parar').click(); await yes(); await sent('/api/chat/stop', b => b.id === 'c3');
       await btn('Pausar fila').click(); await sent('/api/queue/policy', b => b.paused === true); await said('pausa'); await shut();
 
@@ -90,6 +106,10 @@ const DATA = {
       await page.locator('#labels [data-room=home]').click(); await page.locator('#devices .switch button').click(); await yes(); await sent('/api/station/home/action', b => b.action === 'turn_on' && b.expected_state === 'off'); await said('aceite');
       await page.check('#showSensors'); await page.getByText('Temperatura').waitFor(); await btn('Atualizar').click();
       await btn('Nova missão').click(); assert.equal(await page.locator('#project').inputValue(), 'casa');
+
+      // Contentores: reiniciar pede confirmação
+      await shut(); await page.locator('#labels [data-room=nas]').click(); await btn('Reiniciar').click(); await yes(); await sent('/api/container/action', b => b.action === 'restart');
+      await btn('Registos').click(); await sent('/api/container/action', b => b.action === 'logs'); await btn('Nova missão').click();
 
       // Missão: vai para a fila e mostra o caminho para a conversa
       await page.fill('#objective', 'Teste'); await btn('Enviar missão').click(); await sent('/api/chat/new'); for (let i = 0; i < 40 && !posts.length; i++) await page.waitForTimeout(50);
