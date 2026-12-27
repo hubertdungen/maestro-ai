@@ -6,6 +6,8 @@ from unittest.mock import patch
 from types import SimpleNamespace
 import maestro_station as station
 import maestro_features as features
+import maestro_station_integrations as integrations
+import maestro_service_secrets as service_secrets
 
 
 class StationTests(unittest.TestCase):
@@ -51,6 +53,47 @@ class StationTests(unittest.TestCase):
             self.assertIn('queued',r['result'])
             send.assert_called_once()
             self.assertNotIn('Executado pelo Maestro',r['result'])
+
+class IntegrationTests(unittest.TestCase):
+    def test_dynamic_entities_add_rename_remove(self):
+        st = {'switch.a': {'state':'on','attributes':{'friendly_name':'A'}},
+              'light.b': {'state':'unavailable','attributes':{'friendly_name':'B'}},
+              'lock.c': {'state':'locked'},'person.d': {'state':'home'}}
+        rows=integrations.entities_from_states(st)
+        self.assertEqual(len(rows),3)
+        self.assertTrue(next(x for x in rows if x['entity_id']=='switch.a')['controllable'])
+        self.assertFalse(next(x for x in rows if x['entity_id']=='light.b')['controllable'])
+        st.pop('switch.a');st['switch.new']={'state':'off','attributes':{'friendly_name':'Novo'}}
+        self.assertNotIn('switch.a',[x['entity_id'] for x in integrations.entities_from_states(st)])
+        self.assertIn('Novo',[x['name'] for x in integrations.entities_from_states(st)])
+
+    def test_home_action_revalidates_no_stale_or_arbitrary_services(self):
+        with patch.object(integrations,'ha_states',return_value={'switch.a':{'state':'off'}}), patch.object(integrations,'_ha_request',return_value=[]) as request:
+            with self.assertRaises(ValueError):
+                integrations.home_action('lock.a','turn_on','off')
+            with self.assertRaises(ValueError):
+                integrations.home_action('switch.a','turn_on','on')
+            request.assert_not_called()
+            self.assertTrue(integrations.home_action('switch.a','turn_on','off')['ok'])
+            request.assert_called_once_with('/api/services/switch/turn_on',{'entity_id':'switch.a'})
+
+    def test_secret_config_must_be_private(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict('os.environ',{},clear=True):
+            path=Path(tmp)/'services.json'
+            path.write_text('{"MAESTRO_HA_TOKEN":"test-only"}')
+            with patch.object(service_secrets,'PATH',path):
+                path.chmod(0o644)
+                self.assertEqual(service_secrets.secret('MAESTRO_HA_TOKEN'),'')
+                path.chmod(0o600)
+                self.assertEqual(service_secrets.secret('MAESTRO_HA_TOKEN'),'test-only')
+
+    def test_nas_cache_and_partial_failure(self):
+        cache={'at':0.0,'data':None}
+        with patch.object(integrations,'NAS_CACHE',cache), patch.object(integrations,'_docker',side_effect=OSError), patch.object(integrations,'_storage',return_value=[{'mount':'/srv/media'}]) as storage, patch.object(integrations,'_host',return_value={'hostname':'test'}):
+            a=integrations.nas_snapshot();b=integrations.nas_snapshot()
+            self.assertEqual(a,b);storage.assert_called_once()
+            self.assertIn('containers',a['errors'])
+            self.assertEqual(a['storage'][0]['mount'],'/srv/media')
 
 if __name__=='__main__':
     unittest.main()
