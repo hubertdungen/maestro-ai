@@ -23,6 +23,12 @@ class StationTests(unittest.TestCase):
         self.assertTrue(out['paused'])
         self.assertEqual(len([w for w in out['workers'] if w['status']=='running']),1)
     
+    def test_old_and_steered_stops_are_not_pending_work(self):
+        now = station.time.time()
+        rows = [dict(id=i, status='stopped', reason=r, ts=t) for i, r, t in
+                (('velha', 'interrupted', now - 9e5), ('orientada', 'steer', now), ('recente', 'interrupted', now))]
+        self.assertEqual([x['id'] for x in station.snapshot(rows, [], False)['queue']], ['recente'])
+
     def test_routine_replay_uses_existing_queue_and_chat(self):
         chats, tasks = {}, []
         def save(c):

@@ -4,8 +4,11 @@ import getpass
 import json
 import os
 import pathlib
+import sys
 import tempfile
 
+if not sys.stdin.isatty():
+    raise SystemExit("Este configurador pede segredos em privado e precisa de um terminal: abre um terminal do NAS (Homepage ou SSH) e corre-o lá.")
 path = pathlib.Path.home() / ".config" / "maestro" / "services.json"
 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
 current = {}

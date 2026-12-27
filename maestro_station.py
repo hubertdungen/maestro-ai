@@ -23,7 +23,9 @@ def snapshot(tasks, jobs, paused):
         dict(id=_short(t.get('id')), chat_id=_short(t.get('chat_id')),
              status=t['status'], reason=_short(t.get('reason')),
              project=_short(t.get('project')), title=_short(t.get('text'), 120))
-        for t in tasks if t.get('status') in ('queued', 'running', 'interrupted', 'stopped')
+        for t in tasks if t.get('status') in ('queued', 'running', 'interrupted')
+        # paradas: só as das últimas 48 h; as substituídas por orientação nunca são trabalho pendente
+        or (t.get('status') == 'stopped' and t.get('reason') != 'steer' and float(t.get('ts') or 0) > time.time() - 172800)
     ]
     workers = []
     for job in jobs:

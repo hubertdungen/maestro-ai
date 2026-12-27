@@ -1170,6 +1170,8 @@ function esc(s) {
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    // caminhos do NAS não abrem no browser: mostrar o nome, com o caminho ao passar o rato
+    s = s.replace(/\[([^\]]+)\]\((?:file:\/\/)?(\/[^)\s"]+)\)/g, '<code class="inline-code" title="$2">$1</code>');
     return s;
   }
   function mdCells(line) {
@@ -1201,6 +1203,26 @@ function esc(s) {
     return '<div class="qa-card"><div class="qa-q">' + mdInline(q) + '</div>' + head + panes + '</div>';
   }
   // QA-CARD-END
+  // CHECKLIST-START
+  // Os agentes repetem a lista de tarefas a cada passo: fica só a versão mais recente de cada lista.
+  function dropOldChecklists(lines) {
+    var box = /^\s*[-*]\s+\[[ xX>]\]\s+(.*)$/, runs = [], cur = null;
+    lines.forEach(function(l, n) {
+      var m = l.match(box);
+      if (!m) { if (l.trim()) cur = null; return; }
+      if (!cur) runs.push(cur = { at: [], labels: [] });
+      cur.at.push(n); cur.labels.push(m[1].trim());
+    });
+    var drop = {};
+    runs.forEach(function(r, k) {
+      var newer = runs.slice(k + 1).some(function(o) {
+        return r.labels.filter(function(x) { return o.labels.indexOf(x) >= 0; }).length * 2 >= r.labels.length;
+      });
+      if (newer) r.at.forEach(function(n) { drop[n] = 1; });
+    });
+    return lines.filter(function(_, n) { return !drop[n]; });
+  }
+  // CHECKLIST-END
   function renderRichMarkdown(md) {
     var blocks = [];
     var raw = String(md || "").replace(/\r\n/g, "\n");
@@ -1225,7 +1247,7 @@ function esc(s) {
       return "\n" + token + "\n";
     });
 
-    var lines = raw.split("\n");
+    var lines = dropOldChecklists(raw.split("\n"));
     var out = [];
     var i = 0;
     function flushParagraph(buf) {
@@ -1299,13 +1321,13 @@ function esc(s) {
       }
 
       // Checklists
-      if (/^\s*[-*]\s+\[[ xX]\]\s+/.test(line)) {
+      if (/^\s*[-*]\s+\[[ xX>]\]\s+/.test(line)) {
         flushParagraph(para);
         var items = [];
-        while (i < lines.length && /^\s*[-*]\s+\[[ xX]\]\s+/.test(lines[i])) {
-          var lm = lines[i].match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
+        while (i < lines.length && /^\s*[-*]\s+\[[ xX>]\]\s+/.test(lines[i])) {
+          var lm = lines[i].match(/^\s*[-*]\s+\[([ xX>])\]\s+(.*)$/);
           var done = lm[1].toLowerCase() === "x";
-          items.push('<div class="rich-list-item rich-check' + (done ? ' done' : '') + '"><span class="rich-check-box">' + (done ? "☑" : "☐") + '</span><span>' + mdInline(lm[2]) + '</span></div>');
+          items.push('<div class="rich-list-item rich-check' + (done ? ' done' : '') + '"><span class="rich-check-box">' + (done ? "☑" : lm[1] === ">" ? "◐" : "☐") + '</span><span>' + mdInline(lm[2]) + '</span></div>');
           i++;
         }
         out.push('<div class="rich-list">' + items.join("") + '</div>');
@@ -1316,7 +1338,7 @@ function esc(s) {
       if (/^\s*[-*•]\s+/.test(line)) {
         flushParagraph(para);
         var litems = [];
-        while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i]) && !/^\s*[-*]\s+\[[ xX]\]\s+/.test(lines[i])) {
+        while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i]) && !/^\s*[-*]\s+\[[ xX>]\]\s+/.test(lines[i])) {
           var li = lines[i].replace(/^\s*[-*•]\s+/, "");
           litems.push('<div class="rich-list-item"><span class="rich-list-bullet">▸</span><span>' + mdInline(li) + '</span></div>');
           i++;
