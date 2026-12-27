@@ -47,6 +47,23 @@ class StationTests(unittest.TestCase):
                  'workflow': {'nodes': [{'id': i, 'role': 'scout', 'status': 'running', 'engine': 'codex'} for i in 'xy']}}]
         self.assertEqual([[a['text'] for a in w['acts']] for w in station.snapshot([], jobs, False)['workers']], [['A ler: a.py'], []])
 
+    def test_routine_runs_only_on_chosen_weekdays(self):
+        monday, saturday = features.dt.datetime(2026, 12, 28, 9, 0), features.dt.datetime(2027, 1, 2, 9, 0)
+        base = {'enabled': True, 'time_hhmm': '09:00'}
+        self.assertEqual([features.schedule_due(dict(base, **x), d) for x in ({}, {'days': [0, 2]}, {'enabled': False}) for d in (monday, saturday)],
+                         [True, True, True, False, False, False])
+        self.assertFalse(features.schedule_due(base, monday.replace(minute=1)))
+        with tempfile.TemporaryDirectory() as folder, patch.object(features, 'SCHEDULES_FILE', Path(folder) / 's.json'):
+            features.save_schedule({'id': 'r', 'days': [4, 0, 4]})
+            saved = lambda: next(i for i in features.get_schedules() if i['id'] == 'r')['days']
+            self.assertEqual(saved(), [0, 4])
+            features.save_schedule({'id': 'r', 'name': 'Outro ecrã, sem dias'})
+            self.assertEqual(saved(), [0, 4])
+            features.save_schedule({'id': 'r', 'days': list(range(7))})
+            self.assertEqual(saved(), [])
+            with self.assertRaises(ValueError):
+                features.save_schedule({'id': 'r', 'days': [7]})
+
     def test_old_and_steered_stops_are_not_pending_work(self):
         now = station.time.time()
         rows = [dict(id=i, status='stopped', reason=r, ts=t) for i, r, t in

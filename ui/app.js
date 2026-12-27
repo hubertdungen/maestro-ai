@@ -1077,7 +1077,7 @@ function esc(s) {
         card.className = "stat-card anim-in";
         card.innerHTML =
           '<div class="stat-head">' +
-            '<span>⏰ ' + esc(s.time_hhmm) + ' · ' + esc(s.name) + '</span>' +
+            '<span>⏰ ' + esc(s.time_hhmm) + (s.days && s.days.length ? ' (' + s.days.map(function(d){ return ui('seg|ter|qua|qui|sex|sáb|dom', 'Mon|Tue|Wed|Thu|Fri|Sat|Sun').split('|')[d]; }).join(', ') + ')' : '') + ' · ' + esc(s.name) + '</span>' +
             '<span style="color:' + (s.enabled ? 'var(--green)' : 'var(--muted)') + '">' + (s.enabled ? 'ATIVO' : 'PAUSA') + '</span>' +
           '</div>' +
           '<div class="stat-sub">' + esc(s.target) + '<br>Última: ' + esc(s.last_run || "Nunca") + ' (' + esc(s.last_result || "") + ')</div>' +

@@ -16,6 +16,8 @@ A licença MIT do StarNet cobre só o código: o nome, o logótipo, a arte e os 
 - Cada agente em `GET /api/station` leva `acts`, as últimas ações públicas dele. A estação mostra-as como ícone por cima da cabeça, etiqueta ao aproximar e lista no painel da sala.
 - O Maestro é a personagem dourada do Comando. As tarefas dele seguem num drone; os agentes levam os resultados a pé até à sala de quem os recebe.
 - Passar o rato por uma personagem, um drone ou uma impressora (ou tocar numa personagem com a sala aberta) diz quem é e o que está a fazer.
+- «Nova missão» aceita até 10 imagens ou ficheiros de texto (escolher, colar ou arrastar). A missão só segue quando todos subiram.
+- Cada rotina corre todos os dias ou só nos dias da semana escolhidos (`days`, 0 = segunda; vazio = todos).
 - «Conversas» tem as decisões do Maestro e o registo completo, com «Rever na estação» para repetir uma missão já feita.
 
 ## Contratos
