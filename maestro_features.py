@@ -24,6 +24,8 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 import zlib
+from maestro_service_secrets import secret
+import maestro_station_integrations as STATION_INTEGRATIONS
 
 HOME = pathlib.Path.home()
 STATE_DIR = HOME / ".local" / "state" / "maestro"
@@ -34,9 +36,6 @@ FOLDERS_LOCK = threading.RLock()
 SCHEDULES_FILE = STATE_DIR / "schedules.json"
 PASTES_DIR = pathlib.Path("/srv/appdata/0_SERVER/pastes")
 
-HA_URL = "http://127.0.0.1:8123"
-HA_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiIzN2FhNDFjZjhiMTU0NzNhYmRjY2JlOTk4OTM1NGZmZSIsImlhdCI6MTc5MjM2NTE3MCwiZXhwIjoyMTA3NzI1MTcwfQ.8RFtvBViGbDHMKNQqXX7m4iQBqWSqNAseJzNS_DDHLs"
-HA_WEBHOOK = "http://127.0.0.1:8123/api/webhook/casa-3d4e16034f696c5b"
 
 DEFAULT_FOLDERS = [
     {"id": "nas", "name": "Pavilion-NAS & Pulso", "icon": "⚡", "color": "#38bdf8", "cwd": str(HOME), "desc": "Administração total do servidor, Docker, segurança e Pulso"},
@@ -170,8 +169,8 @@ def _read_arr_api_key(app: str, fallback: str) -> str:
     return fallback
 
 
-SONARR_KEY = _read_arr_api_key("sonarr", "")
-RADARR_KEY = _read_arr_api_key("radarr", "")
+SONARR_KEY = secret("MAESTRO_SONARR_API_KEY") or _read_arr_api_key("sonarr", "")
+RADARR_KEY = secret("MAESTRO_RADARR_API_KEY") or _read_arr_api_key("radarr", "")
 
 
 def _arr_request(base_url: str, api_key: str, endpoint: str, method: str = "GET", payload: dict | None = None):
@@ -422,13 +421,7 @@ def container_action(name: str, action: str) -> dict:
 # ============================================================================
 
 def _ha_get_states() -> dict[str, dict]:
-    req = urllib.request.Request(
-        f"{HA_URL}/api/states",
-        headers={"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=6) as r:
-        arr = json.loads(r.read().decode("utf-8"))
-        return {it["entity_id"]: it for it in arr if "entity_id" in it}
+    return STATION_INTEGRATIONS.ha_states()
 
 
 def get_ha_dashboard() -> dict:
@@ -495,16 +488,10 @@ def get_ha_dashboard() -> dict:
 
 def trigger_ha_action(entity_id: str = "", webhook_action: str = "toggle") -> dict:
     try:
-        url = f"{HA_WEBHOOK}?a={urllib.parse.quote(webhook_action)}"
-        if entity_id:
-            url += f"&e={urllib.parse.quote(entity_id)}"
-        req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=8) as r:
-            r.read()
-        time.sleep(0.4)
+        STATION_INTEGRATIONS.home_action(entity_id, webhook_action)
         return {"ok": True, "dashboard": get_ha_dashboard()}
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
+    except (ValueError, RuntimeError) as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 # ============================================================================
