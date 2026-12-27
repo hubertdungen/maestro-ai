@@ -15,6 +15,7 @@ A licença MIT do StarNet cobre só o código: o nome, o logótipo, a arte e os 
 - `GET /api/station/talk`: conversas entre agentes das missões a correr e das últimas seis com mais do que um agente, montadas a partir do plano executado (`workflows/*.json`). Só leva texto que foi mesmo entregue: pedido, plano, tarefas, resultados, erros e orientações. Nada é inventado nem pedido a um modelo.
 - Cada agente em `GET /api/station` leva `acts`, as últimas ações públicas dele. A estação mostra-as como ícone por cima da cabeça, etiqueta ao aproximar e lista no painel da sala.
 - O Maestro é a personagem dourada do Comando. As tarefas dele seguem num drone; os agentes levam os resultados a pé até à sala de quem os recebe.
+- Passar o rato por uma personagem, um drone ou uma impressora (ou tocar numa personagem com a sala aberta) diz quem é e o que está a fazer.
 - «Conversas» tem as decisões do Maestro e o registo completo, com «Rever na estação» para repetir uma missão já feita.
 
 ## Contratos

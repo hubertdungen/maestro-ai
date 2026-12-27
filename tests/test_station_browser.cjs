@@ -57,6 +57,13 @@ const DATA = {
       else await page.locator('#labels [data-room=engineering]').click();
       assert.match(await page.locator('#workers').innerText(), /Encontrei a causa[\s\S]*Ler o código[\s\S]*Corrigir o erro/); await shut();
 
+      // Passar o rato (ou tocar, no telemóvel) diz quem é e o que faz
+      await page.locator('#labels [data-room=engineering]').click(); await page.waitForTimeout(2200);
+      const where = await page.evaluate(() => { const p = crew.engineering[0], r = world.rooms.engineering; return [cam.x + (r[0] + p.x) * cam.s, cam.y + (r[1] + p.y - 8) * cam.s]; });
+      await page.mouse.move(...where); await page.locator('#tip', { hasText: 'Codex' }).waitFor(); assert.match(await page.locator('#tip').innerText(), /A correr testes[\s\S]*Encontrei a causa[\s\S]*Tarefa 2 de 2: Corrigir o erro/);
+      assert.deepEqual(await page.evaluate(() => ['docker logs --tail 5 kavita 2>&1', 'docker restart nextcloud; occ upgrade', 'docker restart kavita', 'set -euo pipefail; umask 077\nB=/srv/x/antes; mkdir -p $B'].map(t => act({ text: 'A executar comando: ' + t }).text)), ['A ler os registos de kavita', 'A atualizar o Nextcloud', 'A arrancar kavita', 'A correr: mkdir -p $B']);
+      await page.mouse.move(2, 300); assert.ok(await page.locator('#tip').isHidden()); await shut();
+
       // Orientar um agente do plano, e ver as ações dele
       await page.locator('#labels [data-room=engineering]').click(); assert.match(await page.locator('#workers .did').innerText(), /A correr testes/);
       await btn('Orientar').click(); await page.fill('#askInput', 'Vê o y'); await yes(); await sent('/api/chat/subchat/guide', b => b.turn_id === 't3' && b.node_id === 'w' && b.text === 'Vê o y'); await said('entregue'); await shut();

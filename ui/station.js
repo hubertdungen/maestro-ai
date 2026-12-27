@@ -112,7 +112,7 @@ const glow = (x, y, r, color, on = () => 1) => glows.push({ x, y, r, color, on }
 function build() {
   world = innerWidth / innerHeight < .85 ? TALL : WIDE;
   base = canvasOf(world.w, world.h); frame = canvasOf(world.w, world.h); light = canvasOf(world.w >> 2, world.h >> 2);
-  animated = []; glows = []; seed = 7;
+  animated = []; glows = []; things = []; seed = 7;
   const c = base.getContext('2d'), R = painter(c);
   exterior(c, R);
   for (const id in ROOMS) shell(c, R, id, ...world.rooms[id]);
@@ -224,6 +224,7 @@ function stripes(R, x, y, w, h) { for (const [a, b, n, v] of [[x, y, w, 0], [x, 
 function wallConsole(R, x, y, color, on) { R(x, y, 54, 26, '#2a221a'); R(x, y, 54, 1, '#8d7a5e'); R(x, y + 19, 54, 9, '#54462f'); R(x, y + 19, 54, 1, '#8d7a5e'); R(x, y + 27, 54, 2, '#17120d'); display(R, x + 16, y + 3, 22, 13, color, on, 'radar'); display(R, x + 3, y + 3, 9, 6, color, on); display(R, x + 42, y + 3, 9, 6, color, on, 'wave'); R(x + 3, y + 13, 9, 3, '#17120d'); for (let i = 0; i < 16; i++) R(x + 3 + i * 3, y + 22 + i % 2 * 2, 2, 1, ['#f3a83b', '#58d3dd', '#8d7a5e', '#c5573e'][rnd() * 4 | 0]); }
 
 function printer(R, x, y, names) {
+  things.push({ x, y, w: 22, h: 28, names });
   const on = () => names.some(deviceOn);
   shade(R, x, y + 27, 22); R(x, y, 22, 28, '#4a4036'); R(x, y, 22, 1, '#a8967b'); R(x + 21, y, 1, 28, '#1f1914'); R(x + 3, y + 4, 16, 16, '#0f0c0a'); R(x + 3, y + 17, 16, 2, '#75654f'); R(x + 3, y + 23, 8, 2, '#17120d');
   glow(x + 11, y + 14, 30, '#ffd27a', () => on() ? 1 : 0);
@@ -328,6 +329,12 @@ const ICONS = {
   mail: ['.......', '#######', '##...##', '#.#.#.#', '#..#..#', '#######', '.......'],
 };
 const base_ = p => String(p || '').trim().split(/[\\/]/).pop().slice(0, 40);
+const DOING = [ // o que um comando quer dizer, para quem não lê shell
+  [/occ upgrade/, 'tool', 'A atualizar o Nextcloud'], [/\bpg_dump\b/, 'git', 'A copiar a base de dados'], [/\bpg_restore\b/, 'git', 'A repor a base de dados'],
+  [/docker (?:compose )?pull/, 'git', 'A descarregar uma imagem'], [/docker (?:restart|start) ([\w.-]+)/, 'tool', 'A arrancar $1'], [/docker stop ([\w.-]+)/, 'tool', 'A parar $1'], [/docker compose .*\bup\b/, 'tool', 'A arrancar contentores'],
+  [/docker logs (?:-\S+ (?:\d\S* )?)*([\w.-]+)/, 'read', 'A ler os registos de $1'], [/journalctl/, 'read', 'A ler os registos do sistema'], [/docker (?:ps|inspect|stats)/, 'search', 'A ver o estado dos contentores'],
+  [/systemctl (?:--user )?(?:re)?start ([\w.@-]+)/, 'tool', 'A arrancar $1'], [/systemctl/, 'search', 'A ver o estado dos serviços'], [/\b(?:npm|pip3?|apt(?:-get)?) (?:ci|install)/, 'git', 'A instalar dependências'], [/\b(?:npm run|vite|tsc|make)\b.*\bbuild\b/, 'tool', 'A compilar'],
+];
 function act(e) {
   const t = String((e || {}).text || '').split(/\n(?=(?:A (?:ler|editar|escrever|pesquisar|executar)|Alterações|Comando terminou|Ferramenta))/).pop(), i = t.indexOf(': '), head = i < 0 ? t : t.slice(0, i), rest = i < 0 ? '' : t.slice(i + 2);
   if (/^A ler/.test(head)) return { icon: 'read', text: 'A ler ' + base_(rest) };
@@ -335,7 +342,8 @@ function act(e) {
   if (/^Alterações/.test(head)) return { icon: 'edit', text: 'A editar ' + rest.split(', ').map(base_).slice(0, 2).join(' e ') };
   if (/^A pesquisar/.test(head)) return { icon: 'search', text: 'A pesquisar ' + rest.split(' · ')[0].slice(0, 40) };
   if (/omando/.test(head)) {
-    const c = rest.replace(/^\S*(?:ba)?sh -l?c\s+/, '').replace(/^["']|["']$/g, '').replace(/^cd \S+\s*(?:&&|;)\s*/, '').replace(/^timeout (?:-k \S+ )?\S+ /, '').replace(/\s+/g, ' ').trim();
+    const c = rest.replace(/^\S*(?:ba)?sh -l?c\s+/, '').replace(/^["']|["']$/g, '').replace(/^cd \S+\s*(?:&&|;)\s*/, '').replace(/^timeout (?:-k \S+ )?\S+ /, '').replace(/\s+/g, ' ').trim().replace(/^(?:(?:set -\S+(?: pipefail)?|umask \d+|[A-Z_]+=(?:"[^"]*"|\S*?))\s*(?:;|&&|(?<=\S) )\s*)+/, '');
+    for (const [re, name, text] of DOING) { const m = re.exec(c); if (m) return { icon: name, text: text.replace('$1', (m[1] || '').slice(0, 30)) }; }
     if (/\b(unittest|pytest|vitest|playwright|node --check|npm (run )?test|selfcheck)\b/.test(c)) return { icon: 'test', text: 'A correr testes' };
     if (/\bgit (commit|push|merge|add)\b|\bgh pr\b/.test(c)) return { icon: 'git', text: 'A guardar no git' };
     if (/^(cat|sed -n|head|tail|less|wc|ls)\b/.test(c)) return { icon: 'read', text: 'A ler: ' + c.slice(0, 60) };
@@ -344,7 +352,10 @@ function act(e) {
   }
   return { icon: 'tool', text: rest ? 'A usar ' + rest.slice(0, 50) : t.replace(/^Ferramenta: ?/, 'A usar ').slice(0, 60) };
 }
-const lastAct = w => { const a = ((w || {}).acts || []).filter(e => e.kind === 'action').pop(); return a && act(a); };
+const actsOf = w => { if (!w) return []; if ((w.acts || []).length) return w.acts; const same = ((snapshot || {}).workers || []).filter(o => o.chat_id === w.chat_id && o.status === 'running'); return same.length === 1 ? (live[w.chat_id] || {}).acts || [] : []; };
+const noteOf = w => { const n = actsOf(w).filter(e => e.kind === 'update').pop(), same = ((snapshot || {}).workers || []).filter(o => o.chat_id === w.chat_id && o.status === 'running'); return plain(n ? n.text : same.length === 1 ? (live[w.chat_id] || {}).note : ''); };
+const taskOf = w => { const l = (live[w.chat_id] || {}).todos || [], i = l.findIndex(t => t.status === 'in_progress'); return i < 0 ? '' : 'Tarefa ' + (i + 1) + ' de ' + l.length + ': ' + plain(l[i].text); };
+const lastAct = w => { const a = actsOf(w).filter(e => e.kind === 'action').pop(); return a && act(a); };
 const agentName = w => (w.agent || w.model || 'Agente').replace(/^Motor · /, '');
 function icon(D, name, x, y, color) { ICONS[name].forEach((row, j) => { for (let i = 0; i < 7; i++) if (row[i] === '#') D(x + i, y + j, 1, 1, color); }); }
 
@@ -367,7 +378,7 @@ function route(from, to) {
 function send(msg, room) {
   const from = spot(msg.source), path = [...route(msg.source.room, room)], a = world.rooms[room]; path.push([a[0] + a[2] / 2, a[1] + a[3] - 14]);
   const who = msg.source.name === 'Maestro' ? null : member(msg.source);
-  couriers.push({ x: from.x, y: from.y, path, room, who, color: ROOMS[msg.source.room].color, boss: msg.source.name === 'Maestro', home: [...path].reverse().slice(1).concat([[from.x, from.y]]), wait: 0 });
+  couriers.push({ x: from.x, y: from.y, path, room, who, msg, color: ROOMS[msg.source.room].color, boss: msg.source.name === 'Maestro', home: [...path].reverse().slice(1).concat([[from.x, from.y]]), wait: 0 });
 }
 function courierStep(p) {
   if (p.wait > 0) { p.pose = 'stand'; if (--p.wait === 0) { if (p.boss || p.back) p.gone = true; else { p.back = true; p.path = p.home; } } return; }
@@ -421,8 +432,33 @@ function placeTalk() {
   for (const b of balloons) { const p = spot(b.who); at(b.el, p.x, p.y, -30); }
   const m = $('maestro'); m.style.transform = `translate(${Math.round(cam.x + boss.x * cam.s)}px,${Math.round(cam.y + (boss.y + 4) * cam.s)}px) translateX(-50%)`;
   m.hidden = cam.s < 1; const seen = {};
-  if (cam.s >= 2.2) for (const id of selected ? [selected] : Object.keys(ROOMS)) crewIn(id).slice(0, 8).forEach((w, i) => { const p = (crew[id] || [])[i], a = lastAct(w); if (!p) return; const k = w.chat_id + w.id; seen[k] = 1; const el = tags[k] || (tags[k] = $('talk').appendChild(node('div', null, 'tag'))), text = agentName(w) + (a ? ': ' + a.text : ''); if (el.textContent !== text) el.textContent = text; el.hidden = balloons.some(b => b.who.node && b.who.node === w.id); at(el, world.rooms[id][0] + p.x, world.rooms[id][1] + p.y, -30); });
-  for (const k in tags) if (!seen[k]) { tags[k].remove(); delete tags[k]; }
+  if (cam.s >= 2.2) for (const id of selected ? [selected] : Object.keys(ROOMS)) crewIn(id).slice(0, 8).forEach((w, i) => { const p = (crew[id] || [])[i], a = lastAct(w), note = gist(noteOf(w), 90); if (!p) return; const k = w.chat_id + w.id; seen[k] = 1; const el = tags[k] || (tags[k] = $('talk').appendChild(node('div', null, 'tag'))), text = [agentName(w), a ? a.text : 'A pensar', note].join('|'); if (el.dataset.text !== text) { el.dataset.text = text; el.replaceChildren(node('b', agentName(w)), node('span', a ? a.text : 'A pensar')); if (note) el.append(node('small', note)); } el.hidden = hovered === p || balloons.some(b => b.who.node && b.who.node === w.id); at(el, world.rooms[id][0] + p.x, world.rooms[id][1] + p.y, -30); });
+  drawTip(); for (const k in tags) if (!seen[k]) { tags[k].remove(); delete tags[k]; }
+}
+
+// ── Quem é e o que está a fazer: ao passar o rato, ou ao tocar com a sala aberta ──
+let pointer = null, things = [], hovered = null;
+function personAt(px, py) {
+  const x = (px - cam.x) / cam.s, y = (py - cam.y) / cam.s, pad = Math.max(2, 6 / cam.s), hit = (p, w = 7, h = 19) => Math.abs(x - p.x) < w + pad && y > p.y - h - pad && y < p.y + 3 + pad;
+  if (hit(boss, 8)) return { boss: true, x: boss.x, y: boss.y };
+  for (const c of couriers) if (hit(c)) return { courier: c, x: c.x, y: c.y };
+  for (const id in ROOMS) { const r = world.rooms[id]; for (const p of crew[id] || []) if (!couriers.some(c => c.who === p) && hit({ x: r[0] + p.x, y: r[1] + p.y })) return { id, p, x: r[0] + p.x, y: r[1] + p.y }; }
+  for (const t of things) if (x > t.x && x < t.x + t.w && y > t.y && y < t.y + t.h) return { thing: t, x: t.x + t.w / 2, y: t.y + 24 };
+  return null;
+}
+function about(h) { // [nome, estado, linhas]
+  if (h.boss) { const n = ((snapshot || {}).workers || []).filter(w => w.status === 'running'), last = (mind.thoughts || [])[0]; return ['Maestro', 'Orquestrador', [n.length ? 'A coordenar ' + n.map(agentName).join(', ') + '.' : 'À espera de uma missão.', last && 'Última decisão, às ' + hour(last.ts) + ': ' + last.text + '.', 'Clica para ver as conversas.']]; }
+  if (h.courier) { const m = h.courier.msg, to = [...new Set((m.to || []).map(t => t.name))].join(' e '); return [h.courier.boss ? 'Drone do Maestro' : m.source.name, h.courier.back ? 'De volta ao posto' : (h.courier.boss ? 'Leva uma tarefa a ' : 'Leva o resultado a ') + to, [gist(m.text, 160)]]; }
+  if (h.thing) { const on = h.thing.names.some(deviceOn); return [h.thing.names[0], on ? 'Ligada' : 'Desligada', []]; }
+  const w = h.p.job; if (w) { const a = lastAct(w), l = live[w.chat_id] || {}, note = noteOf(w); return [agentName(w), a ? a.text : 'A pensar', [note && '«' + gist(note, 170) + '»', taskOf(w), 'Missão: ' + (w.turn_id && w.title ? w.title : missionName(w.chat_id)), l.since && 'Há ' + clock((Date.now() - l.since) / 1000)]]; }
+  const past = missions.flatMap(m => m.messages.filter(x => x.kind === 'result' && x.source.room === h.id)).sort((a, b) => b.ts - a.ts)[0];
+  return ['Tripulante · ' + ROOMS[h.id].name, 'Livre', [ROOMS[h.id].about, past && 'Último trabalho aqui: ' + past.source.name + ', ' + new Date(past.ts * 1000).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' }) + '.']];
+}
+function drawTip() {
+  const tip = $('tip'), h = pointer && !fingers.size && personAt(...pointer); hovered = h && h.p; tip.hidden = !h; if (!h) return; const [name, state, lines] = about(h), key = JSON.stringify([name, state, lines]);
+  if (tip.dataset.key !== key) { tip.dataset.key = key; tip.replaceChildren(node('b', name), node('span', state), ...lines.filter(Boolean).map(l => node('p', l))); }
+  const w = tip.offsetWidth, H = tip.offsetHeight, x = cam.x + h.x * cam.s, y = cam.y + h.y * cam.s, right = x + 16 * cam.s + w < innerWidth - 8; // ao lado, para não tapar quem se está a ver
+  const left = small() ? (innerWidth - w) / 2 : right ? x + 14 * cam.s : x - 14 * cam.s - w; tip.style.transform = `translate(${Math.round(Math.max(8, Math.min(innerWidth - w - 8, left)))}px,${Math.round(Math.max(60, Math.min(innerHeight - H - 90, y - H / 2 - 8 * cam.s)))}px)`;
 }
 
 // ── Conversas: o que cada um disse, ao vivo ou revisto ──
@@ -520,14 +556,16 @@ function paint() {
 const roomAt = (px, py) => { const x = (px - cam.x) / cam.s, y = (py - cam.y) / cam.s; return Object.keys(ROOMS).find(id => { const r = world.rooms[id]; return x > r[0] && x < r[0] + r[2] && y > r[1] && y < r[1] + r[3] + HULL; }); };
 const fingers = new Map(); let moved = 0, gap = 0;
 screen.onpointerdown = e => { screen.setPointerCapture(e.pointerId); fingers.set(e.pointerId, e); if (fingers.size === 1) moved = 0; gap = 0; };
+screen.onpointerleave = () => { pointer = null; drawTip(); };
 screen.onpointermove = e => {
+  if (e.pointerType === 'mouse') { pointer = [e.clientX, e.clientY]; drawTip(); }
   const last = fingers.get(e.pointerId); if (!last) { screen.classList.toggle('over', !!roomAt(e.clientX, e.clientY)); return; }
   fingers.set(e.pointerId, e); const dx = e.clientX - last.clientX, dy = e.clientY - last.clientY; moved += Math.abs(dx) + Math.abs(dy); if (moved < 6) return;
   goal = null; free = true; screen.classList.add('drag');
   if (fingers.size === 2) { const [a, b] = [...fingers.values()], g = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (gap) { zoom(g / gap, (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2); cam = goal || cam; goal = null; } gap = g; } else { cam.x += dx; cam.y += dy; }
   paint();
 };
-screen.onpointerup = screen.onpointercancel = e => { const click = e.type === 'pointerup' && fingers.size === 1 && moved < 6; fingers.delete(e.pointerId); gap = 0; screen.classList.remove('drag'); if (click) { const id = roomAt(e.clientX, e.clientY); if (id) openRoom(id); else if (panel) closePanel(); } };
+screen.onpointerup = screen.onpointercancel = e => { const click = e.type === 'pointerup' && fingers.size === 1 && moved < 6; fingers.delete(e.pointerId); gap = 0; screen.classList.remove('drag'); if (click) { const h = personAt(e.clientX, e.clientY), id = roomAt(e.clientX, e.clientY); if (e.pointerType !== 'mouse') pointer = h && cam.s >= 2 ? [e.clientX, e.clientY] : null; if (h && h.boss) openPanel('talk'); else if (pointer && e.pointerType !== 'mouse') drawTip(); else if (id) openRoom(id); else if (panel) closePanel(); } };
 screen.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0015), e.clientX, e.clientY); }, { passive: false });
 $('zoomIn').onclick = () => zoom(1.35); $('zoomOut').onclick = () => zoom(1 / 1.35);
 $('all').onclick = () => { closePanel(); look(''); };
@@ -599,8 +637,8 @@ function render(force) {
   fill('workers', all.filter(w => w.room === selected).map(w => ({ ...w, live: w.status === 'running' ? live[w.chat_id] : null })), w => {
     const deps = (w.depends_on || []).map(d => (all.find(o => o.id === d && o.chat_id === w.chat_id) || {}).title || d);
     const l = w.live, named = w.title && w.title !== w.model;
-    const e = item(named ? w.title : missionName(w.chat_id), [w.model.replace(/^Motor · /, ''), (l && l.note) || (w.acts || []).length ? '' : w.status === 'running' ? w.step : '', deps.length ? 'Começa depois de: ' + deps.join(', ') : ''], w.status); if (l && l.note) e.append(node('p', plain(l.note), 'now')); if (l && l.todos.length) e.append(taskList(l.todos)); 
-    const did = (w.acts || []).filter(a => a.kind === 'action').map(a => ({ ...act(a), ts: a.ts })).filter((a, i, all_) => !i || a.text !== all_[i - 1].text).slice(-6).reverse();
+    const e = item(named ? w.title : missionName(w.chat_id), [w.model.replace(/^Motor · /, ''), (l && l.note) || actsOf(w).length ? '' : w.status === 'running' ? w.step : '', deps.length ? 'Começa depois de: ' + deps.join(', ') : ''], w.status); if (l && l.note) e.append(node('p', plain(l.note), 'now')); if (l && l.todos.length) e.append(taskList(l.todos)); 
+    const did = actsOf(w).filter(a => a.kind === 'action').map(a => ({ ...act(a), ts: a.ts })).filter((a, i, all_) => !i || a.text !== all_[i - 1].text).slice(-6).reverse();
     if (did.length) { const l_ = node('ul', null, 'did'); for (const a of did) { const li = node('li', a.text); li.prepend(node('time', hour(a.ts))); l_.append(li); } e.append(l_); }
     if (w.chat_id) { const row = actions(button('Ver conversa', () => openChat(w.chat_id))); if (['running', 'pending'].includes(w.status)) row.append(button('Orientar', () => steer(w))); if (w.status === 'running') row.append(button('Parar missão', async () => { if (await ask('Parar «' + missionName(w.chat_id) + '»? O trabalho feito até agora fica na conversa.', 'Parar missão')) { await api('/api/chat/stop', { id: w.chat_id }); notice('Missão parada.'); await refresh(); } })); e.append(row); } return e;
   }, 'Ninguém está a trabalhar nesta sala.');
@@ -636,7 +674,7 @@ async function refreshLive() { // o mesmo estado ao vivo que a conversa mostra
     const j = (await api('/api/chat/job?id=' + encodeURIComponent(id))).job; if (!j || j.status !== 'running') return;
     const note = [...(j.progress_events || [])].reverse().find(e => e.kind === 'update');
     const since = Date.now() - j.elapsed_s * 1000, old = (live[id] || {}).since;
-    next[id] = { todos: (j.todos || []).map(({ text, status }) => ({ text, status })), note: note ? note.text.slice(0, 280) : '', since: old && Math.abs(old - since) < 5000 ? old : since };
+    next[id] = { acts: (j.progress_events || []).slice(-12).map(({ kind, text, ts }) => ({ kind, text: text.slice(0, 600), ts })), todos: (j.todos || []).map(({ text, status }) => ({ text, status })), note: note ? note.text.slice(0, 280) : '', since: old && Math.abs(old - since) < 5000 ? old : since };
   } catch { if (live[id]) next[id] = live[id]; } }));
   live = next; if (ids.some(id => !chats.some(c => c.id === id))) await loadChats(); render();
 }
