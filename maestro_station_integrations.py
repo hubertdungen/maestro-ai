@@ -93,7 +93,7 @@ def home_action(entity_id, action, expected_state=None):
 
 def _docker():
     proc = subprocess.run(["docker", "ps", "-a", "--format", "{{json .}}"],
-                          capture_output=True, text=True, timeout=5, check=True)
+                          capture_output=True, text=True, timeout=12, check=True)
     return [{"name": str(x.get("Names", ""))[:100], "state": str(x.get("State", ""))[:30],
              "status": str(x.get("Status", ""))[:140], "image": str(x.get("Image", ""))[:140]}
             for line in proc.stdout.splitlines() if line.strip() for x in (json.loads(line),)]
@@ -101,7 +101,7 @@ def _docker():
 
 def _storage():
     p = subprocess.run(["findmnt", "--json", "--list", "--output", "TARGET,SOURCE,FSTYPE"],
-                       capture_output=True, text=True, timeout=5, check=True)
+                       capture_output=True, text=True, timeout=8, check=True)
     rows = []
     for item in json.loads(p.stdout).get("filesystems", []):
         target, source, fs = item.get("target", ""), item.get("source", ""), item.get("fstype", "")
