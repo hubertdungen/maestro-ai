@@ -56,6 +56,8 @@ import maestro_table as TABLE
 import maestro_organizer as ORGANIZER  # noqa: E402
 import maestro_image_notes as IMGNOTES
 import maestro_local as LOCAL
+import maestro_station as STATION
+import maestro_station_integrations as STATION_INTEGRATIONS
 from maestro_activity import ActivityStream, checklist as ACTIVITY_CHECKLIST
 
 CHATS_DIR = M.STATE_DIR / "chats"
@@ -200,7 +202,7 @@ def get_build_info() -> dict:
         MAESTRO_DIR / "maestro_gif.py",
         MAESTRO_DIR / "maestro_organizer.py",
         MAESTRO_DIR / "maestro_queue.py",
-        *[MAESTRO_DIR / name for name in ("maestro_activity.py", "maestro_efficiency.py", "maestro_budget.py", "maestro_deepseek_gateway.py", "maestro_models.py", "maestro_model_policy.py", "maestro_table.py", "maestro_workflow.py", "maestro_runtime.py", "maestro_workflow_ui.py", "maestro_readonly.py", "maestro_qagate.py")],
+        *[MAESTRO_DIR / name for name in ("maestro_activity.py", "maestro_efficiency.py", "maestro_budget.py", "maestro_deepseek_gateway.py", "maestro_models.py", "maestro_model_policy.py", "maestro_table.py", "maestro_workflow.py", "maestro_runtime.py", "maestro_workflow_ui.py", "maestro_station.py", "maestro_station_integrations.py", "maestro_service_secrets.py", "maestro_readonly.py", "maestro_qagate.py")],
         MAESTRO_DIR / "maestro.py",
         SVG_PATH,
         ICO_PATH,
@@ -235,7 +237,7 @@ def start_hot_reload_watcher() -> None:
         MAESTRO_DIR / "maestro_features.py",
         MAESTRO_DIR / "maestro_organizer.py",
         MAESTRO_DIR / "maestro_queue.py",
-        *[MAESTRO_DIR / name for name in ("maestro_activity.py", "maestro_efficiency.py", "maestro_budget.py", "maestro_deepseek_gateway.py", "maestro_models.py", "maestro_model_policy.py", "maestro_table.py", "maestro_workflow.py", "maestro_runtime.py", "maestro_workflow_ui.py", "maestro_readonly.py", "maestro_qagate.py")],
+        *[MAESTRO_DIR / name for name in ("maestro_activity.py", "maestro_efficiency.py", "maestro_budget.py", "maestro_deepseek_gateway.py", "maestro_models.py", "maestro_model_policy.py", "maestro_table.py", "maestro_workflow.py", "maestro_runtime.py", "maestro_workflow_ui.py", "maestro_station.py", "maestro_station_integrations.py", "maestro_service_secrets.py", "maestro_readonly.py", "maestro_qagate.py")],
         MAESTRO_DIR / "maestro.py",
     ]
     initial_mtimes = {}
@@ -2973,6 +2975,22 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path in ("/", "/index.html"):
             return self._reply(200, ui_file("index.html"), "text/html; charset=utf-8")
+        if u.path == "/station":
+            return self._reply(200, ui_file("station.html"), "text/html; charset=utf-8")
+        if u.path == "/ui/station.js":
+            return self._reply(200, ui_file("station.js"), "application/javascript; charset=utf-8")
+        if u.path == "/ui/station.css":
+            return self._reply(200, ui_file("station.css"), "text/css; charset=utf-8")
+        if u.path == "/api/station/home":
+            return self._reply(200, STATION_INTEGRATIONS.home_snapshot())
+        if u.path == "/api/station/nas":
+            return self._reply(200, STATION_INTEGRATIONS.nas_snapshot())
+        if u.path == "/api/station":
+            with TURN_QUEUE.lock:
+                tasks = copy.deepcopy(TURN_QUEUE.tasks)
+            with JOBS_LOCK:
+                jobs = [{k: copy.deepcopy(j.get(k)) for k in ("status", "chat_id", "task_id", "agent_label", "local", "current_step", "workflow", "project")} for j in ACTIVE_JOBS.values() if j.get("status") == "running"]
+            return self._reply(200, STATION.snapshot(tasks, jobs, queue_settings()["paused"]))
         if u.path == "/ui/app.css":
             return self._reply(200, ui_file("app.css"), "text/css; charset=utf-8")
         if u.path == "/ui/app.js":
@@ -3246,11 +3264,26 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/container/action":
             return self._reply(200, F.container_action(str(body.get("name") or ""), str(body.get("action") or "logs")))
 
-        if u.path == "/api/ha/action":
-            return self._reply(200, F.trigger_ha_action(str(body.get("entity_id") or ""), str(body.get("action") or "toggle")))
+        if u.path in ("/api/ha/action", "/api/station/home/action"):
+            origin = self.headers.get("Origin")
+            if (self.headers.get("X-Maestro-Action") != "1"
+                    or self.headers.get("Sec-Fetch-Site") == "cross-site"
+                    or (origin and urlparse(origin).netloc != self.headers.get("Host"))):
+                return self._reply(403, {"error": "Pedido de controlo fora da aplicação"})
+            if u.path == "/api/ha/action":
+                return self._reply(200, F.trigger_ha_action(str(body.get("entity_id") or ""), str(body.get("action") or "toggle")))
+            if body.get("expected_state") not in ("on", "off") or body.get("action") not in ("turn_on", "turn_off"):
+                return self._reply(400, {"error": "Confirma o estado atual e a ação pretendida."})
+            try:
+                return self._reply(200, STATION_INTEGRATIONS.home_action(str(body.get("entity_id") or ""), body["action"], body["expected_state"]))
+            except (ValueError, RuntimeError) as exc:
+                return self._reply(400, {"error": str(exc)})
 
         if u.path == "/api/schedules/save":
-            return self._reply(200, {"schedules": F.save_schedule(body)})
+            try:
+                return self._reply(200, {"schedules": F.save_schedule(body)})
+            except ValueError as exc:
+                return self._reply(400, {"error": str(exc)})
 
         if u.path == "/api/schedules/toggle":
             return self._reply(200, {"schedules": F.toggle_or_delete_schedule(str(body.get("id") or ""), bool(body.get("delete", False)))})
@@ -3461,6 +3494,7 @@ def main() -> None:
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8109
     ensure_all_dirs()
     TURN_QUEUE.recover()
+    F.MAESTRO_DISPATCH = lambda sched, occurrence=None: STATION.dispatch_routine(sys.modules[__name__], sched, occurrence)
     F.start_scheduler_daemon()
     start_chat_organizer()
     start_image_notes()
