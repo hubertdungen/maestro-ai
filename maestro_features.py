@@ -24,6 +24,8 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 import zlib
+from maestro_service_secrets import secret
+import maestro_station_integrations as STATION_INTEGRATIONS
 
 HOME = pathlib.Path.home()
 STATE_DIR = HOME / ".local" / "state" / "maestro"
@@ -34,9 +36,7 @@ FOLDERS_LOCK = threading.RLock()
 SCHEDULES_FILE = STATE_DIR / "schedules.json"
 PASTES_DIR = pathlib.Path("/srv/appdata/0_SERVER/pastes")
 
-HA_URL = "http://127.0.0.1:8123"
-HA_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiIzN2FhNDFjZjhiMTU0NzNhYmRjY2JlOTk4OTM1NGZmZSIsImlhdCI6MTc5MjM2NTE3MCwiZXhwIjoyMTA3NzI1MTcwfQ.8RFtvBViGbDHMKNQqXX7m4iQBqWSqNAseJzNS_DDHLs"
-HA_WEBHOOK = "http://127.0.0.1:8123/api/webhook/casa-3d4e16034f696c5b"
+HA_URL = os.environ.get("MAESTRO_HA_URL", "http://127.0.0.1:8123")
 
 DEFAULT_FOLDERS = [
     {"id": "nas", "name": "Pavilion-NAS & Pulso", "icon": "⚡", "color": "#38bdf8", "cwd": str(HOME), "desc": "Administração total do servidor, Docker, segurança e Pulso"},
@@ -170,11 +170,13 @@ def _read_arr_api_key(app: str, fallback: str) -> str:
     return fallback
 
 
-SONARR_KEY = _read_arr_api_key("sonarr", "")
-RADARR_KEY = _read_arr_api_key("radarr", "")
+SONARR_KEY = secret("MAESTRO_SONARR_API_KEY") or _read_arr_api_key("sonarr", "")
+RADARR_KEY = secret("MAESTRO_RADARR_API_KEY") or _read_arr_api_key("radarr", "")
 
 
 def _arr_request(base_url: str, api_key: str, endpoint: str, method: str = "GET", payload: dict | None = None):
+    if not api_key:
+        raise ValueError("Chave da integração media não configurada.")
     url = f"{base_url}/api/v3/{endpoint.lstrip('/')}"
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(
@@ -422,13 +424,7 @@ def container_action(name: str, action: str) -> dict:
 # ============================================================================
 
 def _ha_get_states() -> dict[str, dict]:
-    req = urllib.request.Request(
-        f"{HA_URL}/api/states",
-        headers={"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=6) as r:
-        arr = json.loads(r.read().decode("utf-8"))
-        return {it["entity_id"]: it for it in arr if "entity_id" in it}
+    return STATION_INTEGRATIONS.ha_states()
 
 
 def get_ha_dashboard() -> dict:
@@ -470,41 +466,23 @@ def get_ha_dashboard() -> dict:
         },
     ]
 
-    switch_defs = [
-        ("switch.tomada_centauri_carbon_2", "Tomada Centauri Carbon 2", "🖨️"),
-        ("switch.tomada_qidi_plus_4", "Tomada Qidi Plus 4", "🔥"),
-        ("switch.tomada_ender_3_v2", "Tomada Ender 3 V2", "⚙️"),
-        ("light.centauri_carbon_2_chamber_light", "Luz Câmara Centauri", "💡"),
-        ("switch.tomada_qidi_box", "Qidi Box (Secador)", "🌀"),
-        ("switch.tomada_anycubic_1", "Anycubic 4K · 1 (Resina)", "🧪"),
-        ("switch.tomada_anycubic_2", "Anycubic 4K · 2 (Resina)", "🧪"),
-        ("switch.tomada_mercury_plus", "Mercury Plus (Cura)", "✨"),
-        ("switch.camara_dungenlabs", "Câmara DungenLabs", "📹"),
+    switches = [
+        {"entity_id": x["entity_id"], "name": x["name"],
+         "icon": "💡" if x["domain"] == "light" else "🔌",
+         "state": x["state"], "controllable": x["controllable"]}
+        for x in STATION_INTEGRATIONS.entities_from_states(st)
+        if x["domain"] in STATION_INTEGRATIONS.CONTROL_DOMAINS
     ]
-    switches = []
-    for eid, label, icon in switch_defs:
-        switches.append({
-            "entity_id": eid,
-            "name": label,
-            "icon": icon,
-            "state": val(eid, "off"),
-        })
 
     return {"printers": printers, "switches": switches}
 
 
 def trigger_ha_action(entity_id: str = "", webhook_action: str = "toggle") -> dict:
     try:
-        url = f"{HA_WEBHOOK}?a={urllib.parse.quote(webhook_action)}"
-        if entity_id:
-            url += f"&e={urllib.parse.quote(entity_id)}"
-        req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=8) as r:
-            r.read()
-        time.sleep(0.4)
+        STATION_INTEGRATIONS.home_action(entity_id, webhook_action)
         return {"ok": True, "dashboard": get_ha_dashboard()}
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
+    except (ValueError, RuntimeError) as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 # ============================================================================
@@ -696,6 +674,25 @@ DEFAULT_SCHEDULES = [
 ]
 
 
+MAESTRO_DISPATCH = None
+SCHEDULE_LOCK = threading.RLock()
+
+
+def _schedule_locked(fn):
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        with SCHEDULE_LOCK:
+            return fn(*args, **kwargs)
+    return wrapped
+
+
+def _write_schedules(items):
+    tmp = SCHEDULES_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, SCHEDULES_FILE)
+
+
+@_schedule_locked
 def get_schedules() -> list[dict]:
     ensure_feature_dirs()
     if SCHEDULES_FILE.exists():
@@ -705,13 +702,19 @@ def get_schedules() -> list[dict]:
                 return data
         except Exception:
             pass
-    SCHEDULES_FILE.write_text(json.dumps(DEFAULT_SCHEDULES, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_schedules(DEFAULT_SCHEDULES)
     return list(DEFAULT_SCHEDULES)
 
 
+@_schedule_locked
 def save_schedule(sched: dict) -> list[dict]:
     items = get_schedules()
     sid = sched.get("id") or f"sched-{uuid.uuid4().hex[:6]}"
+    if sched.get("execute_real"):
+        if sched.get("kind") != "maestro_prompt" or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(sched.get("time_hhmm") or "")):
+            raise ValueError("Rotina inválida: indica uma hora HH:MM.")
+        if not str(sched.get("target") or "").strip() or len(str(sched.get("target") or "")) > 12000:
+            raise ValueError("Indica um objetivo até 12000 caracteres.")
     entry = {
         "id": sid,
         "name": str(sched.get("name") or "Nova Automação")[:70],
@@ -719,6 +722,7 @@ def save_schedule(sched: dict) -> list[dict]:
         "kind": str(sched.get("kind") or "maestro_prompt"),  # maestro_prompt | ha_toggle | docker_restart
         "target": str(sched.get("target") or ""),
         "enabled": bool(sched.get("enabled", True)),
+        "execute_real": bool(sched.get("execute_real", False)),
         "last_run": sched.get("last_run"),
         "last_result": sched.get("last_result") or "Agendado",
     }
@@ -730,10 +734,11 @@ def save_schedule(sched: dict) -> list[dict]:
             break
     if not replaced:
         items.append(entry)
-    SCHEDULES_FILE.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_schedules(items)
     return items
 
 
+@_schedule_locked
 def toggle_or_delete_schedule(sid: str, delete: bool = False) -> list[dict]:
     items = get_schedules()
     if delete:
@@ -742,11 +747,12 @@ def toggle_or_delete_schedule(sid: str, delete: bool = False) -> list[dict]:
         for i in items:
             if i["id"] == sid:
                 i["enabled"] = not bool(i.get("enabled", True))
-    SCHEDULES_FILE.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_schedules(items)
     return items
 
 
-def run_schedule_now(sid: str) -> dict:
+@_schedule_locked
+def run_schedule_now(sid: str, occurrence=None) -> dict:
     items = get_schedules()
     target_sched = next((i for i in items if i["id"] == sid), None)
     if not target_sched:
@@ -763,18 +769,21 @@ def run_schedule_now(sid: str) -> dict:
         elif kind == "docker_restart":
             r = container_action(target, "restart")
             result_msg = r.get("output") or r.get("error") or "OK"
+        elif kind == "maestro_prompt":
+            if MAESTRO_DISPATCH is None:
+                raise RuntimeError("Fila do Maestro indisponível.")
+            if occurrence is not None and not target_sched.get("execute_real"):
+                return {"ok": False, "error": "Ativa a execução real desta rotina primeiro."}
+            receipt = MAESTRO_DISPATCH(target_sched, occurrence)
+            result_msg = f"Missão {receipt['status']} · {receipt['chat_id']}"
         else:
-            # Executa via Maestro / DeepSeek rápido para não gastar quota semanal
-            import maestro as M
-            plan = M.classify_task(target, str(HOME))
-            M.update_shared_context(f"[Automação Agendada: {target_sched['name']}] {target}", plan)
-            result_msg = f"Executado pelo Maestro ({plan['domain']} · {' -> '.join(plan['agents'])})"
+            raise ValueError("Tipo de rotina desconhecido.")
     except Exception as e:
-        result_msg = f"Erro: {e}"
+        return {"ok": False, "error": str(e)}
 
     target_sched["last_run"] = dt.datetime.now().strftime("%d/%m %H:%M")
     target_sched["last_result"] = result_msg[:160]
-    SCHEDULES_FILE.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_schedules(items)
     return {"ok": True, "schedules": items, "result": result_msg}
 
 
@@ -786,12 +795,16 @@ def start_scheduler_daemon() -> None:
         nonlocal last_triggered_minute
         while True:
             try:
-                now_hm = dt.datetime.now().strftime("%H:%M")
-                if now_hm != last_triggered_minute:
+                now = dt.datetime.now()
+                now_hm = now.strftime("%H:%M")
+                occurrence = now.strftime("%Y-%m-%dT%H:%M")
+                if occurrence != last_triggered_minute:
                     for s in get_schedules():
                         if s.get("enabled") and s.get("time_hhmm") == now_hm:
-                            run_schedule_now(s["id"])
-                    last_triggered_minute = now_hm
+                            if s.get("kind") == "maestro_prompt" and not s.get("execute_real"):
+                                continue  # Existing classification-only schedules need explicit opt-in.
+                            run_schedule_now(s["id"], occurrence if s.get("kind") == "maestro_prompt" else None)
+                    last_triggered_minute = occurrence
             except Exception:
                 pass
             time.sleep(30)
