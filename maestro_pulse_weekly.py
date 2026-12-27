@@ -162,9 +162,9 @@ class Runner:
         if not messages or messages[-1].get('role') != 'assistant':
             return False
         blocks = re.findall(r'```pulse-action\s*\n(.*?)\n```', messages[-1].get('text', ''), re.S)
-        if len(blocks) != 1:
+        if not blocks:
             raise RuntimeError('Revisão sem relatório estruturado de ação; chat preservado')
-        report = json.loads(blocks[0])
+        report = json.loads(blocks[-1])  # a síntese pode repetir o bloco do especialista: vale o último
         actions = report.get('actions')
         if not isinstance(actions, list) or any(not isinstance(a, dict) or any(
                 not isinstance(a.get(k), str) or not a[k].strip()
@@ -198,7 +198,14 @@ class Runner:
         # Expire before checking enabled: disabling repairs must not disable retention.
         for key, run in state['runs'].items():
             if run.get('chat_id') and not run.get('deleted_at'):
-                checked = self.notify_action(key, run, now)
+                try:
+                    checked = self.notify_action(key, run, now)
+                except (RuntimeError, ValueError) as exc:
+                    # Um relatório ilegível fica registado e preservado, sem travar as semanas seguintes.
+                    run['report_error'] = str(exc)[:300]
+                    checked = False
+                else:
+                    run.pop('report_error', None)
                 save(self.path, state)
                 if not checked:
                     continue

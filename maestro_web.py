@@ -2988,6 +2988,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/station":
             with TURN_QUEUE.lock:
                 tasks = copy.deepcopy(TURN_QUEUE.tasks)
+            # um pedido numa conversa arquivada fica guardado para recuperar, mas não está à espera de vez
+            tasks = [t for t in tasks if t.get("status") != "queued" or not (load_chat(t.get("chat_id")) or {}).get("archived")]
             with JOBS_LOCK:
                 jobs = [{k: copy.deepcopy(j.get(k)) for k in ("status", "chat_id", "task_id", "agent_label", "local", "current_step", "workflow", "project")} for j in ACTIVE_JOBS.values() if j.get("status") == "running"]
             return self._reply(200, STATION.snapshot(tasks, jobs, queue_settings()["paused"]))

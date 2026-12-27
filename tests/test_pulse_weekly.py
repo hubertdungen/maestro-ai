@@ -119,6 +119,19 @@ class WeeklyTests(unittest.TestCase):
             self.runner.tick(self.now + 120)
             self.assertEqual(send.call_count, 2)
 
+    def test_repeated_block_uses_last_and_bad_report_does_not_block_next_week(self):
+        run, snapshot = self.completed_run([])
+        snapshot['chat']['messages'][-1]['text'] *= 2
+        with patch.object(self.runner, 'api', return_value=snapshot):
+            self.assertTrue(self.runner.notify_action('week', run, self.now))
+        run, snapshot = self.completed_run([])
+        snapshot['chat']['messages'][-1]['text'] = 'sem bloco'
+        P.save(self.state, dict(enabled=False, runs={'week': run}))
+        with patch.object(self.runner, 'api', return_value=snapshot):
+            state = self.runner.tick(self.now)
+        self.assertIn('estruturado', state['runs']['week']['report_error'])
+        self.assertNotIn('deleted_at', state['runs']['week'])
+
     def test_malformed_action_report_never_sends_or_expires(self):
         for actions in [None, [dict(problem='p', reason='r', action='')]]:
             run, snapshot = self.completed_run(actions)
