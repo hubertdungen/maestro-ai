@@ -1,11 +1,70 @@
 <!doctype html>
-<html lang="pt-PT"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#071219"><title>Maestro Station</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/ui/station.css"><script defer src="/ui/station.js"></script></head>
-<body><header><a class="brand" href="/"><img src="/icon.svg" alt=""><span>MAESTRO <b>STATION</b></span></a><span id="connection" role="status">A ligar ao NAS…</span><a class="back" href="/">Studio ↗</a></header>
-<main><section class="intro"><div><p class="eyebrow">PAVILION-NAS / CENTRO OPERACIONAL</p><h1>Estação de comando</h1></div><div class="metrics"><div><strong id="active">—</strong><span>Em execução</span></div><div><strong id="waiting">—</strong><span>Em espera</span></div><div><strong id="local">—</strong><span>PC fixo</span></div></div></section>
-<div class="layout"><section class="world" aria-label="Mapa da estação"><div class="worldtop"><span>MAPA DA ESTAÇÃO</span><button id="all" type="button" class="secondary">Ver tudo</button></div><div id="map" class="map"></div><footer><span><i class="dot"></i> Tarefas ativas</span><span id="queueState">Fila: a consultar</span></footer></section>
-<aside class="panel"><h2 id="roomTitle">Todas as missões</h2><p id="roomSummary" class="muted">A consultar atividade real…</p><div id="workers" class="list"></div><section id="inventory" hidden><div class="inventory-head"><h2 id="inventoryTitle"></h2><button id="refreshInventory" type="button" class="secondary">Atualizar</button></div><label id="filterWrap">Filtrar entidades<input id="deviceFilter" type="search" placeholder="Nome, estado ou tipo"></label><p id="inventoryStatus" class="muted" role="status"></p><div id="devices" class="list devices"></div></section></aside></div>
-<div class="lower"><section class="panel"><h2>Nova missão</h2><form id="mission"><label>Projeto<select id="project" required><option value="nas">Pavilion-NAS</option></select></label><label>Objetivo<textarea id="objective" required maxlength="12000" rows="4" placeholder="O que deve o Maestro executar?"></textarea></label><p class="muted">O Maestro seleciona os motores e aplica as quotas existentes.</p><button>Enviar para a fila</button></form></section>
-<section class="panel"><h2>Fila de trabalho</h2><div id="queue" class="list"></div><button id="pause" class="secondary" disabled>Pausar admissões</button></section>
-<section class="panel"><h2>Tripulação local</h2><p class="muted">Perfis persistentes do Ollama. Conversa local direta, sem ferramentas.</p><div id="assistants" class="list"></div><details><summary>Novo perfil / editar</summary><form id="profile"><input id="profileId" type="hidden"><label>Nome<input id="profileName" maxlength="40" required></label><label>Instruções<textarea id="profileSystem" maxlength="4000" required rows="3"></textarea></label><label>Exemplos<textarea id="profileExamples" maxlength="3000" rows="2"></textarea></label><label>Modelo<select id="profileModel"><option value="">Automático local</option></select></label><label class="check"><input id="profileMemory" type="checkbox"> Usar memória local partilhada</label><button>Guardar perfil</button><button type="button" id="clearProfile" class="secondary">Novo</button></form></details><div class="localstate" id="localDetail"></div></section>
-<section class="panel"><h2>Rotinas</h2><p class="muted">Missões reais diárias, encaminhadas pela fila única. Horário do NAS.</p><div id="routines" class="list"></div><details><summary>Criar rotina</summary><form id="routine"><label>Nome<input id="routineName" required maxlength="70"></label><label>Hora<input id="routineTime" type="time" required value="09:00"></label><label>Objetivo<textarea id="routineText" required maxlength="12000" rows="3"></textarea></label><label class="check"><input id="approveRoutine" type="checkbox" required> Autorizo execução diária, incluindo modelos externos dentro das quotas.</label><button>Agendar missão</button></form></details></section></div>
-<p id="notice" role="status" aria-live="polite"></p></main></body></html>
+<html lang="pt-PT"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#060507"><title>Maestro Station</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/ui/station.css"><script defer src="/ui/station.js"></script></head>
+<body>
+<canvas id="space" aria-hidden="true"></canvas>
+<div id="labels" role="group" aria-label="Salas da estação"></div>
+
+<header>
+  <a class="brand" href="/" title="Voltar ao Maestro"><img src="/icon.svg" alt=""><span>MAESTRO <b>STATION</b></span></a>
+  <div class="gauges">
+    <button type="button" id="gActive"><b id="active">–</b> em execução</button>
+    <button type="button" id="gWaiting"><b id="waiting">–</b> em espera</button>
+    <button type="button" id="gLocal">PC fixo: <b id="local">…</b></button>
+    <span id="connection" role="status">A ligar…</span>
+  </div>
+</header>
+
+<section id="missions" aria-label="Missões a correr" hidden></section>
+
+<div class="zoom" role="group" aria-label="Vista"><button type="button" id="zoomIn" aria-label="Aproximar">+</button><button type="button" id="zoomOut" aria-label="Afastar">−</button><button type="button" id="all">Ver tudo</button></div>
+
+<nav class="dock" aria-label="Ações">
+  <button type="button" class="primary" data-open="mission">Nova missão</button>
+  <button type="button" data-open="queue">Fila <i id="queueBadge" hidden></i></button>
+  <button type="button" data-open="routines">Rotinas</button>
+  <button type="button" data-open="crew">Chat local</button>
+</nav>
+
+<aside id="drawer" hidden aria-labelledby="drawerTitle">
+  <div class="drawer-head"><h1 id="drawerTitle" tabindex="-1"></h1><button type="button" id="close" aria-label="Fechar painel">✕</button></div>
+
+  <section data-panel="room" hidden>
+    <p id="roomAbout" class="muted"></p>
+    <h2>Agora</h2><div id="workers" class="list"></div>
+    <div id="roomExtra"></div>
+    <div id="inventory" hidden>
+      <div class="row"><h2 id="inventoryTitle"></h2><button id="refreshInventory" type="button">Atualizar</button></div>
+      <div id="homeFilters"><input id="deviceFilter" type="search" placeholder="Procurar por nome" aria-label="Procurar por nome"><label class="check"><input id="showSensors" type="checkbox"> Mostrar também sensores e automatismos</label></div>
+      <p id="inventoryStatus" class="muted" role="status"></p><div id="devices" class="list"></div>
+    </div>
+  </section>
+
+  <section data-panel="mission" hidden>
+    <p class="muted">Escreve o que queres feito. O Maestro escolhe os motores, respeita as quotas e cria uma conversa para acompanhares.</p>
+    <form id="mission"><label>Projeto<select id="project" required><option value="nas">Pavilion-NAS</option></select></label><label>Objetivo<textarea id="objective" required maxlength="12000" rows="7" placeholder="Ex.: verifica porque é que o Bazarr não encontra legendas e corrige"></textarea></label><button class="primary">Enviar missão</button></form>
+  </section>
+
+  <section data-panel="queue" hidden>
+    <div class="row"><p id="queueState" class="muted">A consultar…</p><button id="pause" type="button" disabled>Pausar fila</button></div>
+    <div id="queue" class="list"></div>
+  </section>
+
+  <section data-panel="routines" hidden>
+    <p class="muted">Missões que o Maestro repete todos os dias, à hora do NAS.</p>
+    <div id="routines" class="list"></div>
+    <button type="button" id="newRoutine">Criar rotina</button>
+    <form id="routine" hidden><h2 id="routineFormTitle">Nova rotina</h2><input id="routineId" type="hidden"><label>Nome<input id="routineName" required maxlength="70"></label><label>Hora<input id="routineTime" type="time" required value="09:00"></label><label>Objetivo<textarea id="routineText" required maxlength="12000" rows="4"></textarea></label><label class="check"><input id="approveRoutine" type="checkbox" required> Autorizo que corra todos os dias, incluindo modelos externos dentro das quotas.</label><div class="actions"><button class="primary">Guardar rotina</button><button type="button" id="cancelRoutine">Cancelar</button></div></form>
+  </section>
+
+  <section data-panel="crew" hidden>
+    <p class="muted">Personagens que correm no Ollama do PC fixo. Só conversam, sem mexer em ficheiros nem gastar quota.</p>
+    <p id="localDetail" class="muted"></p>
+    <div id="assistants" class="list"></div>
+    <button type="button" id="newProfile">Criar personagem</button>
+    <form id="profile" hidden><h2 id="profileFormTitle">Nova personagem</h2><input id="profileId" type="hidden"><label>Nome<input id="profileName" maxlength="40" required></label><label>Como se deve comportar<textarea id="profileSystem" maxlength="4000" required rows="4"></textarea></label><label>Exemplos de resposta (opcional)<textarea id="profileExamples" maxlength="3000" rows="2"></textarea></label><label>Modelo<select id="profileModel"><option value="">Escolher automaticamente</option></select></label><label class="check"><input id="profileMemory" type="checkbox"> Pode usar a memória local partilhada</label><div class="actions"><button class="primary">Guardar personagem</button><button type="button" id="clearProfile">Cancelar</button></div></form>
+  </section>
+</aside>
+
+<div id="notice" role="status" aria-live="polite" hidden><span id="noticeText"></span><button type="button" id="noticeAction" hidden></button></div>
+<dialog id="ask"><p id="askText"></p><div class="actions"><button type="button" id="askYes" class="primary"></button><button type="button" id="askNo">Cancelar</button></div></dialog>
+</body></html>

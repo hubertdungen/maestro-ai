@@ -1,118 +1,572 @@
 'use strict';
-const $=id=>document.getElementById(id);
-const rooms=[
- ['command','Comando','Coordenação','#72cadf'],['research','Investigação','Scout · Analyst','#74bce6'],['engineering','Engenharia','Maker','#d6ae6e'],
- ['security','Segurança','Auditor','#ea8585'],['laboratory','Laboratório','Ollama','#b9a2ff'],['archive','Arquivo','Scribe','#84daba'],['home','Casa','Home Assistant','#9ee4a7'],['nas','Pavilion-NAS','Docker · Discos','#91c8e8'],['media','Media','Sonarr · Radarr','#e19fc6']
-];
-let inventoryData={}, inventoryBusy={}, inventoryEpoch=0;
-let selected='', snapshot=null, local=null, profiles=[], schedules=[], busy=false, loading=false, submission=null;
-function node(tag,text,className){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(className)n.className=className;return n;}
-function action(text,fn){const b=node('button',text,'secondary');b.type='button';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){notice(e.message);}finally{b.disabled=false;}};return b;}
-function notice(text){$('notice').textContent=text;}
-async function api(path,body){const opts={cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(20000)};if(body!==undefined)Object.assign(opts,{method:'POST',headers:{'Content-Type':'application/json','X-Maestro-Action':'1'},body:JSON.stringify(body)});const r=await fetch(path,opts);let d;try{d=await r.json();}catch{throw Error('NAS: HTTP '+r.status);}if(!r.ok||d.ok===false)throw Error(d.error||'NAS: HTTP '+r.status);return d;}
-function openChat(id){try{sessionStorage.setItem('maestro_resume_state',JSON.stringify({chatId:id,mod:'chat'}));localStorage.setItem('maestro_last_chat',id);}catch{}location.href='/';}
-function status(s){return({running:'Em execução',queued:'Em fila',interrupted:'Interrompida',blocked:'Bloqueada',done:'Concluída',failed:'Falhou',stopped:'Parada',cancelled:'Cancelada',pending:'Pendente',on:'Ligado',off:'Desligado',unavailable:'Indisponível',unknown:'Desconhecido'})[s]||s||'A aguardar';}
-function chip(s){const c=node('span',status(s),'chip');c.dataset.state=s;return c;}
-function empty(parent,t){parent.append(node('p',t,'muted'));}
-// --- Salas em píxel: cada luz é um interruptor, contentor ou missão real ---
-const RW=128,RH=60,scenes={},calm=matchMedia('(prefers-reduced-motion: reduce)').matches;let tick=0;
-const homeLights=()=>((inventoryData.home||{}).entities||[]).filter(e=>e.controllable);
-const containers=()=>(inventoryData.nas||{}).containers||[];
-const sick=c=>/unhealthy|restarting|dead/i.test(c.status+' '+c.state);
-function roomLine(id,n){
- const run=n?n+' em execução':'';
- if(id==='home'){const l=homeLights();if(l.length)return (run?run+' · ':'')+l.filter(e=>e.state==='on').length+' de '+l.length+' ligados';}
- if(id==='nas'){const c=containers();if(c.length){const bad=c.filter(sick).length;return (run?run+' · ':'')+c.filter(x=>x.state==='running').length+' de '+c.length+' a correr'+(bad?' · '+bad+' com problemas':'');}}
- if(id==='laboratory'&&local)return (run?run+' · ':'')+(local.state==='available'?'PC ligado':'PC desligado');
- return run||'Livre';
-}
-function drawAll(){for(const id in scenes)drawRoom(id,scenes[id]);}
-function drawRoom(id,s){
- const c=s.ctx,R=(x,y,w,h,f)=>{c.fillStyle=f;c.fillRect(x,y,w,h);},col=s.color,busy=s.crew>0;
- R(0,0,RW,RH,'#1b2f38');for(let y=20;y<RH;y+=8)for(let x=(y/8&1)*8;x<RW;x+=16)R(x,y,8,8,'#20363f');
- R(0,0,RW,18,'#2c434d');R(0,16,RW,2,'#53707b');R(0,18,RW,1,'#0c181e');
- for(let x=6;x<RW;x+=30)R(x,1,16,1,busy?'#e8fbff':'#5d7a84');
- const screen=(x,y,w,h)=>{R(x,y,w,h,'#0a161c');R(x+1,y+1,w-2,h-2,'#12303a');for(let i=2;i<h-1;i+=2)R(x+2,y+i,2+((i*7+x+(busy?tick:0))%(w-4)),1,col);};
- const desk=(x,y)=>{R(x,y,18,6,'#57707a');R(x,y+6,18,3,'#33474f');screen(x+4,y-7,10,7);};
- const shelf=(x,y,colors)=>{R(x,y,16,22,'#4a3a31');for(let r=0;r<3;r++){R(x+1,y+1+r*7,14,6,'#231a16');for(let i=0;i<6;i++)R(x+2+i*2,y+2+r*7+(i*r)%2,1,5-(i*r)%2,colors[(i+r)%colors.length]);}};
- if(id==='command'){screen(34,3,60,11);R(50,32,28,14,'#46606a');R(52,30,24,12,'#0d2129');c.globalAlpha=.55+.25*Math.sin(tick/4);R(60,33,8,6,col);R(63,24,2,9,col);c.globalAlpha=1;desk(10,30);desk(100,30);}
- else if(id==='research'){screen(8,4,24,10);shelf(94,8,['#d6ae6e','#74bce6','#ea8585']);shelf(110,8,['#84daba','#b9a2ff','#d6ae6e']);desk(20,34);desk(56,34);}
- else if(id==='engineering'){R(20,32,52,8,'#7a6242');R(20,40,52,4,'#4a3a27');const a=busy?Math.round(6*Math.sin(tick/3)):0;R(44+a,22,3,10,col);R(38+a,20,14,3,'#a8b9bf');R(92,24,24,22,'#26343b');R(94,26,20,14,'#0d1a20');R(98+((busy?tick:4)%12),30,4,3,col);R(96,38,16,1,'#a8b9bf');}
- else if(id==='security'){for(let i=0;i<5;i++)screen(8+i*23,3,20,11);desk(34,34);desk(74,34);R(116,22,4,4,busy&&tick%6<3?'#ff6b6b':'#5a2f33');}
- else if(id==='laboratory'){const on=local&&local.state==='available';R(48,22,32,26,'#28243b');R(50,24,28,22,'#14111f');for(let i=0;i<3;i++){R(53+i*9,28,6,14,on?col:'#3a3550');if(on)R(55+i*9,30+(tick+i*3)%10,2,2,'#ffffff');}desk(12,34);screen(90,4,26,10);}
- else if(id==='archive'){for(let i=0;i<5;i++)shelf(6+i*19,8,['#84daba','#d6ae6e','#74bce6','#ea8585']);desk(104,34);}
- else if(id==='home'){R(4,3,120,12,'#13222a');homeLights().slice(0,36).forEach((e,i)=>{const x=7+(i%18)*6.5|0,y=5+(i/18|0)*5;R(x,y,4,3,e.state==='on'?'#ffe28a':'#33474f');});R(14,34,34,8,'#7b5a5a');R(14,30,34,5,'#956d6d');R(12,32,3,11,'#956d6d');R(47,32,3,11,'#956d6d');R(86,32,22,4,'#8a6b4a');R(88,36,2,8,'#5d4833');R(104,36,2,8,'#5d4833');R(96,25,3,7,'#5a8f5e');R(94,23,7,4,'#7cc081');}
- else if(id==='nas'){const list=containers();for(let r=0;r<5;r++){const x=8+r*20;R(x,8,16,36,'#0b151a');R(x+1,9,14,34,'#263a44');}list.slice(0,60).forEach((k,i)=>{const r=i/12|0,j=i%12,x=11+r*20,y=11+j*2.6|0;R(x,y,10,1,'#16252c');const st=sick(k)?(tick%6<3?'#ff6b6b':'#7a3034'):k.state==='running'?((tick+i*5)%23===0?'#eafff2':'#5fe0a0'):'#4a5a62';R(x+(i%3),y,3,1,st);});((inventoryData.nas||{}).storage||[]).slice(0,4).forEach((d,i)=>{const h=30,u=Math.round(h*(1-d.available/d.total));R(110+i*4,12,3,h,'#0b151a');R(110+i*4,12+h-u,3,u,u/h>.85?'#e8a56a':col);});}
- else if(id==='media'){screen(38,2,52,13);R(20,30,88,4,'#6b3f55');R(20,38,88,4,'#6b3f55');for(let i=0;i<9;i++){R(23+i*9,28,6,4,'#8d5570');R(23+i*9,36,6,4,'#8d5570');}}
- // Tripulação: um residente em repouso; cada missão em execução põe um agente a andar.
- const man=(x,y,f,on)=>{R(x+1,y+10,5,1,'#0c181e');R(x+2,y,3,3,'#e6c3a0');R(x+1,y+3,5,4,f);R(x+2,y+7,1,3,'#2b3b43');R(x+4,y+7,1,3,'#2b3b43');if(on&&tick%4<2){R(x+2,y+9,1,1,'#1b2f38');}};
- if(!busy){c.globalAlpha=.6;man(60,46,col,false);c.globalAlpha=1;if(!calm&&tick%12<8)R(67,44-(tick%12>>2),2,1,'#a8c1c8');}
- for(let i=0;i<Math.min(s.crew,8);i++){const span=RW-14,t=(tick+i*31)%(span*2),x=t<span?t:span*2-t;man(3+x,45+(i%2)*3,col,true);R(10+x,40+(i%2)*3,4,3,'#ffffff');R(9+x,43+(i%2)*3,1,1,'#ffffff');}
-}
-function mapInit(){for(const [id,title,sub,color] of rooms){const b=node('button',null,'room');b.type='button';b.dataset.room=id;b.style.setProperty('--room',color);b.setAttribute('aria-pressed','false');const cv=node('canvas');cv.width=RW;cv.height=RH;cv.setAttribute('aria-hidden','true');b.append(node('strong',title),node('small',sub),cv,node('small','A consultar…','count'));scenes[id]={ctx:cv.getContext('2d'),color,crew:0};b.onclick=()=>{selected=id;render();selectInventory();if(innerWidth<=780)$('roomTitle').scrollIntoView({behavior:calm?'auto':'smooth',block:'start'});const proj={home:'casa',nas:'nas',media:'media'}[id];if(proj&&Array.from($('project').options).some(o=>o.value===proj))$('project').value=proj;};$('map').append(b);}}
-function render(){if(!snapshot)return;const w=snapshot.workers||[],q=snapshot.queue||[];$('active').textContent=w.filter(x=>x.status==='running').length;$('waiting').textContent=q.filter(x=>x.status==='queued').length;$('queueState').textContent=snapshot.paused?'Fila: pausada':'Fila: ativa';$('pause').textContent=snapshot.paused?'Retomar admissões':'Pausar admissões';$('pause').disabled=false;
-for(const r of $('map').children){const members=w.filter(x=>x.room===r.dataset.room&&x.status==='running');r.dataset.active=String(members.length>0);r.setAttribute('aria-pressed',String(selected===r.dataset.room));scenes[r.dataset.room].crew=members.length;r.querySelector('.count').textContent=roomLine(r.dataset.room,members.length);}
-$('roomTitle').textContent=selected?rooms.find(r=>r[0]===selected)[1]:'Todas as missões';const shown=w.filter(x=>!selected||x.room===selected);$('roomSummary').textContent=shown.length+' etapas de missões ativas';const p=$('workers');p.replaceChildren();if(!shown.length)empty(p,'Sem atividade nesta área.');for(const x of shown){const e=node('div',null,'item');e.append(node('strong',x.title||'Missão'),chip(x.status),node('small',x.model||'Motor por selecionar'),node('small',x.step||''));if(x.depends_on?.length)e.append(node('small','Depende de: '+x.depends_on.join(', ')));if(x.read_only)e.append(node('small','Modo declarado: leitura'));if(x.chat_id)e.append(action('Abrir conversa',()=>openChat(x.chat_id)));p.append(e);}
-const qp=$('queue');qp.replaceChildren();if(!q.length)empty(qp,'Sem pedidos pendentes.');for(const x of q){const e=node('div',null,'item'), row=node('div',null,'actions');e.append(node('strong',x.title||x.project||'Missão'),chip(x.status),node('small',x.reason));if(x.chat_id)row.append(action('Abrir',()=>openChat(x.chat_id)));if(x.status==='queued'||x.status==='interrupted')row.append(action('Cancelar',async()=>{if(confirm('Cancelar este pedido?')){await api('/api/chat/queue/cancel',{task_id:x.id});await refresh();}}));if(['interrupted','stopped'].includes(x.status))row.append(action('Retomar',async()=>{await api('/api/chat/queue/retry',{task_id:x.id});await refresh();}));if(x.status==='running')row.append(action('Parar conversa',async()=>{if(confirm('Parar a execução desta conversa?')){await api('/api/chat/stop',{id:x.chat_id});await refresh();}}));e.append(row);qp.append(e);}}
-async function refresh(){if(loading)return;loading=true;try{snapshot=await api('/api/station');$('connection').textContent='NAS · ligado';render();}catch(e){$('connection').textContent='NAS · sem ligação / dados desatualizados';$('pause').disabled=true;notice(e.message);}finally{loading=false;}}
-async function loadLocal(){try{local=await api('/api/local/status');$('local').textContent=local.game_mode?'Jogo':local.state==='available'?'Online':local.state==='offline'?'Offline':'Indisp.';$('localDetail').textContent=(local.reason||'Ollama disponível')+(local.busy?' · GPU ocupada':'');const el=$('profileModel'),v=el.value;el.replaceChildren(new Option('Automático local',''));for(const m of local.models||[])el.add(new Option(m.name,'local:'+m.name));if(v&&!Array.from(el.options).some(o=>o.value===v))el.add(new Option(v,v));el.value=v;}catch{$('local').textContent='—';$('localDetail').textContent='Telemetria indisponível';}}
-async function loadProfiles(){try{profiles=(await api('/api/local/assistants')).assistants||[];const p=$('assistants');p.replaceChildren();if(!profiles.length)empty(p,'Sem perfis configurados.');for(const a of profiles){const e=node('div',null,'item'),row=node('div',null,'actions');e.append(node('strong',a.name),node('small',a.model_id||'Modelo local automático'));row.append(action('Conversar',async()=>{const c=(await api('/api/chat/new',{project:'nas',engine:'local'})).chat;await api('/api/local/chat',{id:c.id,assistant_id:a.id});openChat(c.id);}),action('Editar',()=>{const form=$('profile');form.closest('details').open=true;$('profileId').value=a.id;$('profileName').value=a.name;$('profileSystem').value=a.system;$('profileExamples').value=a.examples||'';const m=$('profileModel');if(a.model_id&&!Array.from(m.options).some(o=>o.value===a.model_id))m.add(new Option(a.model_id,a.model_id));m.value=a.model_id||'';$('profileMemory').checked=a.memory;form.scrollIntoView({block:'nearest'});}));e.append(row);p.append(e);}}catch(e){notice(e.message);}}
-async function loadRoutines(){try{schedules=(await api('/api/schedules')).schedules||[];const p=$('routines');p.replaceChildren();const a=schedules.filter(s=>s.kind==='maestro_prompt');if(!a.length)empty(p,'Sem rotinas de IA.');for(const s of a){const e=node('div',null,'item'),row=node('div',null,'actions');e.append(node('strong',s.name+' · '+s.time_hhmm),node('small',s.execute_real?(s.enabled?'Execução diária ativa':'Pausada'):'Legado: requer autorização para execução real'),node('small',s.last_result||''));if(!s.execute_real)row.append(action('Autorizar rotina',async()=>{if(confirm('Autorizar execução diária real, incluindo os modelos externos dentro das quotas?')){await api('/api/schedules/save',{...s,execute_real:true,enabled:true});await loadRoutines();}}));else row.append(action(s.enabled?'Pausar':'Ativar',async()=>{await api('/api/schedules/toggle',{id:s.id});await loadRoutines();}));row.append(action('Executar agora',async()=>{if(confirm('Enviar esta missão para a fila do Maestro?')){const d=await api('/api/schedules/run',{id:s.id});notice(d.result);await Promise.all([loadRoutines(),refresh()]);}}));e.append(row);p.append(e);}}catch(e){notice(e.message);}}
-function submit(form,fn){form.onsubmit=async e=>{e.preventDefault();const b=form.querySelector('button');if(b.disabled)return;b.disabled=true;try{await fn();}catch(err){notice(err.message);}finally{b.disabled=false;}};}
-submit($('mission'),async()=>{const goal=$('objective').value.trim();if(!goal)return;const project=$('project').value;if(!submission||submission.goal!==goal||submission.project!==project){const c=(await api('/api/chat/new',{project,engine:'auto'})).chat;submission={id:c.id,project,goal,key:crypto.randomUUID?.()||String(Date.now())+'-'+Math.random()};}await api('/api/chat/send',{id:submission.id,project,engine:'auto',text:goal,images:[],docs:[],request_id:submission.key});submission=null;$('objective').value='';notice('Missão enviada à fila.');await refresh();});
-submit($('profile'),async()=>{await api('/api/local/assistant/save',{id:$('profileId').value,name:$('profileName').value,system:$('profileSystem').value,examples:$('profileExamples').value,model_id:$('profileModel').value,memory:$('profileMemory').checked});notice('Perfil guardado no NAS.');$('profile').reset();$('profileId').value='';await loadProfiles();});
-submit($('routine'),async()=>{await api('/api/schedules/save',{name:$('routineName').value,time_hhmm:$('routineTime').value,target:$('routineText').value,kind:'maestro_prompt',execute_real:true,enabled:true});$('routine').reset();notice('Rotina autorizada e guardada.');await loadRoutines();});
-$('clearProfile').onclick=()=>{$('profile').reset();$('profileId').value='';};$('all').onclick=()=>{selected='';render();selectInventory();};$('pause').onclick=async()=>{if(!snapshot||busy)return;busy=true;$('pause').disabled=true;try{await api('/api/queue/policy',{paused:!snapshot.paused});await refresh();}catch(e){notice(e.message);}finally{busy=false;$('pause').disabled=false;}};
-mapInit();drawAll();setInterval(()=>{if(!document.hidden&&!calm){tick++;drawAll();}},180);refresh();loadLocal();loadProfiles();loadRoutines();api('/api/folders').then(d=>{const el=$('project');for(const f of d.folders||[])if(f.id&&f.id!=='nas')el.add(new Option(f.name,f.id));}).catch(()=>{});
-setInterval(()=>{if(!document.hidden)refresh();},4000);setInterval(()=>{if(!document.hidden)loadLocal();},15000);
+// Maestro Station: a estação é uma projeção do estado real do Maestro, do NAS e da casa.
+// Toda a arte é desenhada aqui por código (própria do Maestro, sem ficheiros de terceiros).
+const $ = id => document.getElementById(id);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const small = () => innerWidth <= 900;
 
-const inventoryRoutes={home:'/api/station/home',nas:'/api/station/nas',media:'/api/media/queue'};
-function fmtBytes(n){if(n==null)return '—';const gb=n/1e9;return gb>=1000?(gb/1000).toFixed(2)+' TB':gb.toFixed(1)+' GB';}
-function matchesFilter(x){const q=$('deviceFilter').value.toLowerCase().trim();return !q||Object.values(x).some(v=>typeof v==='string'&&v.toLowerCase().includes(q));}
-function metric(label,detail,pct){const e=node('div',null,'item');e.append(node('strong',label),node('small',detail));if(Number.isFinite(pct)){const bar=node('div',null,'device-meter'),fill=node('i');fill.style.width=Math.max(0,Math.min(100,pct))+'%';fill.dataset.high=String(pct>85);bar.append(fill);e.append(bar);}return e;}
-function selectInventory(){
- const show=!!inventoryRoutes[selected];$('inventory').hidden=!show;if(!show)return;
- inventoryEpoch++;$('inventoryTitle').textContent={home:'Entidades da casa',nas:'Inventário do NAS',media:'Fila de media'}[selected];
- $('filterWrap').hidden=selected==='nas';$('deviceFilter').value='';$('devices').replaceChildren();$('inventoryStatus').textContent='A consultar…';
- loadInventory(selected,true);
+const ROOMS = {
+  command: { name: 'Comando', color: '#58d3dd', about: 'Onde o Maestro planeia cada missão e a distribui pelas outras salas.' },
+  research: { name: 'Investigação', color: '#6fb8ea', about: 'Passos de pesquisa e análise das missões.' },
+  engineering: { name: 'Engenharia', color: '#f3a83b', about: 'Passos que escrevem código, criam ficheiros ou fazem alterações.' },
+  security: { name: 'Segurança', color: '#ff7b6b', about: 'Passos que reveem e testam o trabalho antes de ser entregue.' },
+  laboratory: { name: 'Laboratório', color: '#b69cff', about: 'Modelos de IA que correm no teu PC fixo, através do Ollama.' },
+  archive: { name: 'Arquivo', color: '#7fd9a8', about: 'Passos que juntam os resultados e escrevem a resposta final.' },
+  home: { name: 'Casa', color: '#ffd27a', about: 'Impressoras, tomadas e luzes do Home Assistant.' },
+  nas: { name: 'Pavilion-NAS', color: '#6be0a0', about: 'Contentores, discos e memória do servidor.' },
+  media: { name: 'Media', color: '#ec8fbd', about: 'Downloads do Sonarr e do Radarr.' },
+};
+const PROJECT = { home: 'casa', nas: 'nas', media: 'media' };
+
+// ───────────────────────── Estado ─────────────────────────
+let snapshot = null, local = null, profiles = [], schedules = [], chats = [], inventory = {}, inventoryBusy = {};
+let live = {}; // por conversa a correr: tarefas, última nota do agente e início
+let selected = '', panel = '', submission = null, loading = false, online = null;
+
+function node(tag, text, className) { const n = document.createElement(tag); if (text != null) n.textContent = text; if (className) n.className = className; return n; }
+let noticeTimer;
+function notice(text, { bad = false, label = '', run = null } = {}) {
+  $('noticeText').textContent = text; $('notice').dataset.bad = String(bad); $('notice').hidden = false;
+  const b = $('noticeAction'); b.hidden = !run; b.textContent = label; b.onclick = run;
+  clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { $('notice').hidden = true; }, run || bad ? 12000 : 5000);
 }
-function renderInventory(){
- const current=selected, data=inventoryData[current];if(!data||!inventoryRoutes[current])return;
- const p=$('devices');p.replaceChildren();$('inventoryStatus').textContent=data.error||'Atualizado às '+new Date((data.checked_at||data.updated_at||Date.now()/1000)*1000).toLocaleTimeString('pt-PT');
- if(data.error){empty(p,'Dados indisponíveis. Nenhum controlo enviado.');return;}
- if(current==='home'){
-  const rows=(data.entities||[]).filter(matchesFilter);if(!rows.length)empty(p,'Sem entidades correspondentes.');
-  for(const x of rows){const e=node('div',null,'item');if(x.state==='on'||x.state==='off')e.classList.add('device-'+x.state);e.append(node('strong',x.name),node('small',x.entity_id),node('span',(x.unit?x.state:status(x.state))+(x.unit?' '+x.unit:''),'chip'));
-   if(x.controllable){const desired=x.state==='on'?'turn_off':'turn_on', label=x.state==='on'?'Desligar':'Ligar';
-    e.append(action(label,async()=>{if(!confirm(label+' '+x.name+'?'))return;
-      try{await api('/api/station/home/action',{entity_id:x.entity_id,action:desired,expected_state:x.state});notice('Comando aceite pelo Home Assistant. A confirmar estado.');}finally{await loadInventory('home',true);}
-    }));
-   }p.append(e);
+const fail = e => notice(e.name === 'TimeoutError' ? 'O NAS não respondeu a tempo. Tenta outra vez.' : e.message, { bad: true });
+function button(text, fn, className) {
+  const b = node('button', text, className); b.type = 'button';
+  b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { fail(e); } finally { b.disabled = false; } };
+  return b;
+}
+function ask(text, yes) {
+  const d = $('ask'); $('askText').textContent = text; $('askYes').textContent = yes; d.returnValue = ''; d.showModal();
+  return new Promise(done => { d.onclose = () => done(d.returnValue === 'yes'); $('askYes').onclick = () => d.close('yes'); $('askNo').onclick = () => d.close(''); });
+}
+async function api(path, body) {
+  const opts = { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(20000) };
+  if (body !== undefined) Object.assign(opts, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Maestro-Action': '1' }, body: JSON.stringify(body) });
+  const r = await fetch(path, opts); let d;
+  try { d = await r.json(); } catch { throw Error('O NAS respondeu com um erro (HTTP ' + r.status + ').'); }
+  if (!r.ok || d.ok === false) throw Error(d.error || 'O NAS respondeu com um erro (HTTP ' + r.status + ').');
+  return d;
+}
+function openChat(id) {
+  try { sessionStorage.setItem('maestro_resume_state', JSON.stringify({ chatId: id, mod: 'chat' })); localStorage.setItem('maestro_last_chat', id); } catch { /* armazenamento bloqueado */ }
+  location.href = '/';
+}
+const STATUS = { running: 'Em execução', queued: 'Em fila', interrupted: 'Interrompida', blocked: 'Bloqueada', done: 'Concluída', failed: 'Falhou', stopped: 'Parada', cancelled: 'Cancelada', pending: 'À espera', on: 'Ligado', off: 'Desligado', unavailable: 'Indisponível', unknown: 'Desconhecido' };
+const REASON = { evaluating: 'À espera de vez', capacity: 'À espera de um motor livre', dependency: 'À espera de outra tarefa', interrupted: 'O trabalho foi interrompido a meio' };
+const status = s => STATUS[s] || s || 'À espera';
+const isPlug = e => e.controllable;
+const lights = () => ((inventory.home || {}).entities || []).filter(isPlug);
+const containers = () => (inventory.nas || {}).containers || [];
+const sick = c => /unhealthy|restarting|dead/i.test(c.status + ' ' + c.state);
+const crewIn = id => ((snapshot || {}).workers || []).filter(w => w.room === id && w.status === 'running');
+const pcOn = () => !!local && local.state === 'available';
+const deviceOn = name => lights().some(e => e.name === name && e.state === 'on');
+
+const missionName = id => (((snapshot || {}).queue || []).find(q => q.chat_id === id && q.status === 'running') || {}).title || 'Missão';
+const current = w => ((live[w.chat_id] || {}).todos || []).filter(t => t.status === 'in_progress').map(t => t.text)[0];
+const clock = s => s < 60 ? Math.round(s) + ' s' : s < 3600 ? Math.floor(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min';
+function taskList(todos) { const l = node('ul', null, 'tasks'); l.append(...todos.map(t => node('li', t.text, t.status))); return l; }
+function roomLine(id) {
+  const n = crewIn(id).length, task = n === 1 && current(crewIn(id)[0]);
+  if (task) return task;
+  if (n) return n === 1 ? '1 a trabalhar' : n + ' a trabalhar';
+  if (id === 'home' && lights().length) return lights().filter(e => e.state === 'on').length + ' de ' + lights().length + ' ligados';
+  if (id === 'nas' && containers().length) { const bad = containers().filter(sick).length; return bad ? bad + ' com problemas' : containers().filter(c => c.state === 'running').length + ' de ' + containers().length + ' a correr'; }
+  if (id === 'laboratory' && local) return local.game_mode ? 'PC em modo jogo' : pcOn() ? 'PC ligado' : 'PC desligado';
+  if (id === 'media' && inventory.media && !inventory.media.error) { const q = (inventory.media.queue || []).length; return q ? q + ' a descarregar' : 'Sem downloads'; }
+  return 'Livre';
+}
+
+// ───────────────────────── Mundo ─────────────────────────
+const WALL = 34, HULL = 18, CUT = 13;
+const WIDE = { w: 1010, h: 610, rooms: {
+  research: [62, 58, 236, 126], command: [352, 30, 306, 168], engineering: [712, 58, 236, 126],
+  security: [40, 254, 218, 122], laboratory: [376, 262, 258, 116], archive: [752, 254, 218, 122],
+  home: [82, 442, 252, 122], nas: [388, 442, 234, 122], media: [676, 442, 252, 122] },
+  halls: [['research', 'command'], ['command', 'engineering'], ['research', 'security'], ['command', 'laboratory'], ['engineering', 'archive'], ['security', 'laboratory'], ['laboratory', 'archive'], ['security', 'home'], ['laboratory', 'nas'], ['archive', 'media'], ['home', 'nas'], ['nas', 'media']] };
+const TALL = { w: 540, h: 960, rooms: {
+  command: [117, 26, 306, 160],
+  research: [18, 240, 236, 120], engineering: [286, 240, 236, 120],
+  laboratory: [18, 420, 236, 116], security: [286, 420, 236, 116],
+  nas: [18, 596, 236, 122], archive: [286, 596, 236, 122],
+  home: [18, 778, 236, 122], media: [286, 778, 236, 122] },
+  halls: [['command', 'research'], ['command', 'engineering'], ['research', 'engineering'], ['research', 'laboratory'], ['engineering', 'security'], ['laboratory', 'security'], ['laboratory', 'nas'], ['security', 'archive'], ['nas', 'archive'], ['nas', 'home'], ['archive', 'media'], ['home', 'media']] };
+
+let world, base, frame, light, crew = {}, animated = [], glows = [], tick = 0;
+const canvasOf = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const painter = c => (x, y, w, h, f) => { c.fillStyle = f; c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
+function octagon(c, x, y, w, h, k) { c.beginPath(); c.moveTo(x + k, y); c.lineTo(x + w - k, y); c.lineTo(x + w, y + k); c.lineTo(x + w, y + h - k); c.lineTo(x + w - k, y + h); c.lineTo(x + k, y + h); c.lineTo(x, y + h - k); c.lineTo(x, y + k); c.closePath(); }
+const glow = (x, y, r, color, on = () => 1) => glows.push({ x, y, r, color, on });
+
+function build() {
+  world = innerWidth / innerHeight < .85 ? TALL : WIDE;
+  base = canvasOf(world.w, world.h); frame = canvasOf(world.w, world.h); light = canvasOf(world.w >> 2, world.h >> 2);
+  animated = []; glows = []; seed = 7;
+  const c = base.getContext('2d'), R = painter(c);
+  exterior(c, R);
+  for (const id in ROOMS) shell(c, R, id, ...world.rooms[id]);
+  for (const [a, b] of world.halls) hall(c, R, world.rooms[a], world.rooms[b]);
+  for (const id in ROOMS) { const [x, y, w, h] = world.rooms[id]; FURNISH[id](c, R, x, y + WALL, w, h - WALL, ROOMS[id].color); }
+}
+
+function shell(c, R, id, x, y, w, h) {
+  // Casco da frente: a espessura da estação vista de cima
+  c.save(); c.translate(0, HULL); octagon(c, x, y, w, h, CUT); c.fillStyle = '#0c0907'; c.fill(); c.clip();
+  R(x, y + h - HULL - 2, w, HULL + 2, '#241d16');
+  for (let i = x + 6; i < x + w - 6; i += 17) {
+    R(i, y + h - HULL, 3, HULL, '#3d3226'); R(i, y + h - HULL, 1, HULL, '#57493a'); R(i + 5, y + h - 12, 9, 6, '#15100c');
+    if (rnd() > .45) R(i + 6, y + h - 11, 2 + rnd() * 5, 2, rnd() > .25 ? '#c97f2c' : '#3f8f98');
   }
- }else if(current==='nas'){
-  const h=data.host||{};if(h.hostname)p.append(metric(h.hostname,'Carga 1 min: '+Number(h.load_1m||0).toFixed(2)+' · Uptime: '+Math.floor((h.uptime_seconds||0)/3600)+' h'));
-  if(h.memory_total)p.append(metric('Memória RAM',fmtBytes(h.memory_total-h.memory_available)+' / '+fmtBytes(h.memory_total),100*(h.memory_total-h.memory_available)/h.memory_total));
-  for(const d of data.storage||[])p.append(metric(d.mount,fmtBytes(d.available)+' livres de '+fmtBytes(d.total),100*d.used/d.total));
-  if((data.storage||[]).length===0)empty(p,'Sem volumes locais identificados.');
-  for(const c of data.containers||[])p.append(metric(c.name,c.state+' · '+c.status+' · '+c.image));
-  if((data.containers||[]).length===0)empty(p,'Sem inventário Docker.');
-  for(const [k,v] of Object.entries(data.errors||{}))empty(p,k+': '+v);
- }else{
-  const rows=(data.queue||[]).filter(matchesFilter);if(!rows.length)empty(p,'Sem itens ativos na fila.');
-  for(const x of rows)p.append(metric(x.title||x.source||'Media',(x.status_label||x.status||'')+' · '+(x.timeleft||''),Number(x.progress||0)));
-  for(const error of data.errors||[])empty(p,error);
- }
+  R(x, y + h - 4, w, 4, '#120e0a'); R(x, y + h - 14, w, 1, '#0c0907'); c.restore();
+  // Aro
+  for (const [inset, color] of [[0, '#0a0806'], [1, '#8d7e69'], [2, '#6a5c4a'], [4, '#3a3026'], [6, '#15110d']]) { octagon(c, x + inset, y + inset, w - inset * 2, h - inset * 2, CUT - inset / 3); c.fillStyle = color; c.fill(); }
+  c.save(); octagon(c, x + 7, y + 7, w - 14, h - 14, CUT - 2); c.clip();
+  // Chão de chapa
+  R(x, y, w, h, '#312b25');
+  const top = y + WALL;
+  for (let j = 0, fy = top; fy < y + h; fy += 22, j++) for (let i = 0, fx = x + 7; fx < x + w; fx += 26, i++) {
+    R(fx, fy, 26, 22, ['#332d26', '#2f2923', '#36302a', '#2d2822'][rnd() * 4 | 0]);
+    R(fx, fy, 26, 1, '#443b31'); R(fx, fy, 1, 22, '#3e362d'); R(fx, fy + 21, 26, 1, '#1b1713'); R(fx + 25, fy, 1, 22, '#1b1713');
+    R(fx + 2, fy + 2, 1, 1, '#6b5d4b'); R(fx + 23, fy + 19, 1, 1, '#6b5d4b');
+    if (rnd() < .1) { R(fx + 6, fy + 5, 14, 12, '#17130f'); for (let g = 0; g < 4; g++) R(fx + 7, fy + 6 + g * 3, 12, 1, '#4c4236'); }
+  }
+  for (let i = 0; i < w * h / 26; i++) R(x + rnd() * w, top + rnd() * h, 1 + rnd() * 2, 1, rnd() > .55 ? '#00000030' : '#ffe0b010');
+  // Parede do fundo
+  R(x, y, w, WALL, '#231c16'); R(x, y + 7, w, 3, '#4d4032'); R(x, y + 7, w, 1, '#75654f');
+  for (let i = x + 9; i < x + w - 20; i += 28) {
+    R(i, y + 11, 25, 18, '#372d23'); R(i, y + 11, 25, 1, '#564736'); R(i, y + 28, 25, 1, '#130f0b'); R(i + 24, y + 11, 1, 18, '#1a1510');
+    R(i + 2, y + 24, 6 + rnd() * 10, 1, '#231c16'); if (rnd() > .5) for (let v = 0; v < 3; v++) R(i + 15, y + 14 + v * 3, 7, 1, '#1a1510');
+    R(i - 3, y + 9, 3, 22, '#54462f'); R(i - 3, y + 9, 1, 22, '#7a6748'); R(i - 3, y + 15, 3, 2, '#b8752c');
+  }
+  R(x, y + WALL - 4, w, 2, '#6b5a43'); R(x, y + WALL - 2, w, 2, '#100c09');
+  for (let i = 0; i < 9; i++) R(x, top + i, w, 1, 'rgba(0,0,0,' + (.42 - i * .045) + ')');
+  R(x + 7, top, 4, h, '#1f1914'); R(x + 11, top, 1, h, '#4a3e30'); R(x + w - 11, top, 4, h, '#1f1914'); R(x + w - 12, top, 1, h, '#4a3e30');
+  c.restore();
+  // Candeeiros de parede: mais fortes quando a sala trabalha
+  const on = () => crewIn(id).length ? 1 : .5;
+  for (const f of [.2, .5, .8]) { const lx = x + w * f; R(lx - 7, y + 8, 14, 3, '#ffdb9a'); R(lx - 8, y + 7, 16, 1, '#8d7e69'); glow(lx, y + WALL + 14, w * .3, '#ffb765', on); }
 }
-async function loadInventory(room,force=false){
- if(!inventoryRoutes[room]||inventoryBusy[room])return;
- if(!force&&room==='media')return; // Media can paginate large libraries; require deliberate refresh.
- inventoryBusy[room]=true;
- try{const data=await api(inventoryRoutes[room]);inventoryData[room]=data;render();if(selected===room)renderInventory();}
- catch(e){inventoryData[room]={error:e.message};if(selected===room)renderInventory();}
- finally{inventoryBusy[room]=false;}
+
+function hall(c, R, a, b) {
+  const [ax, ay, aw, ah] = a, [bx, by, bw, bh] = b, down = by >= ay + ah;
+  if (!down) {
+    const x0 = ax + aw - 9, x1 = bx + 9, y = Math.round(Math.min(ay + ah, by + bh) - 48), w = x1 - x0;
+    R(x0 + 9, y + 26, w - 18, 14, '#17120d'); for (let i = x0 + 13; i < x1 - 12; i += 12) { R(i, y + 28, 2, 11, '#3d3226'); R(i + 5, y + 32, 4, 2, '#b8752c'); }
+    R(x0, y - 10, w, 38, '#0a0806'); R(x0, y - 9, w, 2, '#8d7e69'); R(x0, y - 7, w, 7, '#2b231b');
+    for (let i = x0 + 4; i < x1 - 4; i += 9) { R(i, y - 6, 6, 5, '#3d3226'); }
+    R(x0, y, w, 24, '#312b25'); for (let i = x0; i < x1; i += 12) R(i, y, 1, 24, '#1b1713'); R(x0, y, w, 2, '#0007'); R(x0, y + 11, w, 2, '#4c4032');
+    R(x0, y + 24, w, 2, '#6a5c4a'); R(x0, y + 26, w, 1, '#8d7e69');
+    for (const x of [x0 + 1, x1 - 5]) { R(x, y - 6, 4, 30, '#5b4c39'); for (let i = 0; i < 24; i += 6) R(x, y + i, 4, 3, '#c9892f'); }
+    glow((x0 + x1) / 2, y + 10, 34, '#ffa64d', () => .7);
+  } else {
+    const cx = Math.round((Math.max(ax, bx) + Math.min(ax + aw, bx + bw)) / 2), x = cx - 15, y0 = ay + ah - 8, y1 = by + WALL;
+    R(x - 5, y0, 40, by + 9 - y0, '#0a0806'); R(x - 4, y0 + 7, 1, by - y0, '#8d7e69'); R(x + 33, y0 + 7, 1, by - y0, '#8d7e69'); R(x - 3, y0, 3, by + 8 - y0, '#4a3e30'); R(x + 30, y0, 3, by + 8 - y0, '#4a3e30');
+    R(x, y0, 30, y1 - y0, '#312b25'); for (let j = y0; j < y1; j += 11) { R(x, j, 30, 1, '#1b1713'); R(x + 12, j + 3, 6, 5, '#26201a'); }
+    R(x - 4, by + 8, 4, WALL - 8, '#5b4c39'); R(x + 30, by + 8, 4, WALL - 8, '#5b4c39'); R(x - 4, by + 6, 38, 3, '#8d7e69');
+    R(x, by + 9, 30, 8, '#0009'); R(x + 11, by + 6, 8, 2, '#ffb14d');
+    for (const y of [y0 + 1, y1 - 4]) for (let i = 0; i < 30; i += 6) { R(x + i, y, 3, 3, '#c9892f'); R(x + i + 3, y, 3, 3, '#15100c'); }
+    glow(cx, (y0 + y1) / 2, 36, '#ffa64d', () => .7);
+  }
 }
-$('deviceFilter').oninput=renderInventory;$('refreshInventory').onclick=()=>loadInventory(selected,true);
-// As salas Casa e NAS desenham o estado real, mesmo sem estarem abertas.
-loadInventory('home');loadInventory('nas');
-setInterval(()=>{if(!document.hidden)loadInventory('home');},15000);
-setInterval(()=>{if(!document.hidden)loadInventory('nas');},60000);
+
+function exterior(c, R) {
+  const panel = (x, y, cols, rows) => { R(x - 2, y + rows * 12, cols * 17 + 4, 3, '#0a0806'); for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { const px = x + i * 17, py = y + j * 12; R(px, py, 16, 11, '#7a6a52'); R(px + 1, py + 1, 14, 9, '#14223f'); R(px + 1, py + 1, 14, 1, '#3a5a94'); R(px + 5, py + 1, 1, 9, '#294472'); R(px + 10, py + 1, 1, 9, '#294472'); R(px + 1, py + 5, 14, 1, '#294472'); } };
+  const mast = (x, y, h) => { R(x, y - h, 2, h, '#75654f'); R(x + 1, y - h, 1, h, '#3a3026'); for (let i = 6; i < h; i += 8) R(x - 3, y - i, 8, 1, '#57493a'); animated.push((D, t) => { if (t % 12 < 6) D(x, y - h - 2, 2, 2, '#ff6b4a'); }); };
+  const dish = (x, y) => { R(x + 8, y + 10, 3, 14, '#57493a'); for (let i = 0; i < 9; i++) { const w = Math.round(Math.sqrt(1 - (i / 9) ** 2) * 11); R(x + 10 - w, y + i, w * 2, 1, i < 1 ? '#c9b797' : i < 4 ? '#8d7e69' : '#54483a'); } R(x + 12, y - 6, 1, 8, '#a8967b'); R(x + 11, y - 7, 3, 2, '#ffb14d'); };
+  const boom = (x, y, w) => { R(x, y, w, 5, '#2b231b'); R(x, y, w, 1, '#75654f'); for (let i = 0; i < w; i += 7) R(x + i, y + 1, 2, 4, '#4a3e30'); };
+  if (world === WIDE) {
+    boom(300, 48, 60); boom(650, 48, 60); mast(328, 50, 34); mast(684, 50, 42); mast(120, 60, 30); mast(890, 60, 26);
+    dish(200, 36); dish(796, 36);
+    boom(0, 214, 90); panel(4, 188, 3, 2); boom(930, 214, 80); panel(954, 188, 3, 2);
+    boom(10, 420, 80); panel(4, 426, 4, 5); boom(925, 420, 80); panel(938, 426, 4, 5); panel(270, 210, 4, 2); panel(672, 210, 4, 2);
+  } else { mast(60, 240, 40); mast(478, 240, 46); dish(40, 120); dish(470, 130); boom(20, 206, 100); boom(420, 206, 100); panel(24, 168, 4, 3); panel(446, 168, 4, 3); }
+}
+
+// ── Peças ──
+const shade = (R, x, y, w) => { R(x - 2, y, w + 4, 3, '#0006'); R(x, y + 3, w, 2, '#0003'); };
+function box(R, x, y, w, d, h, top = '#5b4d3c', front = '#372d23') { shade(R, x, y + d + h - 1, w); R(x, y, w, d, top); R(x, y, w, 1, '#8d7a5e'); R(x, y + d, w, h, front); R(x, y + d, w, 1, '#1a1510'); R(x, y + d + h - 1, w, 1, '#120e0a'); R(x + w - 1, y, 1, d + h, '#1f1914'); }
+function display(R, x, y, w, h, color, on, kind = 'lines') {
+  R(x - 2, y - 2, w + 4, h + 4, '#0d0a08'); R(x - 2, y - 2, w + 4, 1, '#75654f'); R(x, y, w, h, '#0b2226');
+  glow(x + w / 2, y + h / 2 + 6, w * 1.5 + 12, color, on);
+  const s = (x * 13 + y * 7) % 29;
+  animated.push((D, t, C) => {
+    const v = on(); if (!v) { D(x, y, w, h, '#14110e'); D(x + 1, y + 1, 3, 1, '#2a241c'); return; }
+    const m = v > .8 ? t : t >> 3; C.globalAlpha = .28; D(x, y, w, h, color); C.globalAlpha = .55 + v * .45;
+    if (kind === 'radar') { const cx = x + w / 2, cy = y + h / 2; C.strokeStyle = color; C.lineWidth = 1; for (const r of [h * .2, h * .42]) { C.beginPath(); C.arc(cx, cy, r, 0, 7); C.stroke(); } C.beginPath(); C.moveTo(cx, cy); C.lineTo(cx + Math.cos(m / 5 + s) * h * .42, cy + Math.sin(m / 5 + s) * h * .42); C.stroke(); D(x + w * .7, y + h * .3, 1, 1, '#fff'); }
+    else if (kind === 'wave') for (let i = 0; i < w - 2; i++) D(x + 1 + i, y + h / 2 + Math.sin((i + m + s) / 3) * h * .28, 1, 1, color);
+    else for (let i = 1; i < h - 1; i += 2) D(x + 1, y + i, 2 + (i * 7 + s + (m >> 1)) % (w - 4), 1, color);
+    C.globalAlpha = 1;
+  });
+}
+const working = id => () => crewIn(id).length ? 1 : .45;
+function desk(R, x, y, color, on, kind) {
+  box(R, x, y + 9, 38, 9, 9); R(x + 3, y + 21, 10, 5, '#241c15'); R(x + 25, y + 21, 10, 5, '#241c15'); R(x + 6, y + 23, 4, 1, '#b8752c'); R(x + 28, y + 23, 4, 1, '#b8752c');
+  R(x + 16, y + 11, 6, 3, '#2a221a'); display(R, x + 8, y - 2, 22, 12, color, on, kind); R(x + 10, y + 14, 18, 3, '#1a1510'); for (let i = 0; i < 6; i++) R(x + 11 + i * 3, y + 15, 2, 1, '#8d7a5e'); R(x + 32, y + 12, 3, 3, '#c9892f');
+}
+function shelf(R, x, y, colors) {
+  shade(R, x, y + 34, 26); R(x, y, 26, 35, '#54422d'); R(x, y, 26, 1, '#8d7a5e'); R(x + 25, y, 1, 35, '#241c15');
+  for (let r = 0; r < 4; r++) { R(x + 2, y + 2 + r * 8, 22, 7, '#17110c'); for (let i = 0; i < 10; i++) if (rnd() > .12) { const h = 4 + rnd() * 2.9 | 0; R(x + 2 + i * 2.2, y + 9 + r * 8 - h, 2, h, colors[rnd() * colors.length | 0]); } }
+}
+const crate = (R, x, y, k = '#5f4a2e') => { box(R, x, y, 15, 6, 10, '#7d6340', k); R(x + 2, y + 8, 11, 1, '#8d7a5e'); R(x + 5, y + 10, 5, 3, '#c9892f'); };
+function plant(R, x, y) { shade(R, x + 1, y + 16, 9); R(x + 1, y + 10, 9, 7, '#6b4a33'); R(x + 1, y + 10, 9, 1, '#9a7050'); for (const [a, b, w, h, k] of [[2, 1, 7, 6, '#3f7a45'], [-1, 4, 6, 5, '#2f6138'], [6, 4, 6, 5, '#4c8c50'], [4, -2, 3, 4, '#66a95f'], [0, 5, 3, 2, '#66a95f']]) R(x + a, y + b, w, h, k); }
+function stripes(R, x, y, w, h) { for (const [a, b, n, v] of [[x, y, w, 0], [x, y + h, w, 0], [x, y, h, 1], [x + w, y, h, 1]]) for (let i = 0; i < n; i += 8) v ? R(a, b + i, 2, 5, '#a8702a') : R(a + i, b, 5, 2, '#a8702a'); }
+function wallConsole(R, x, y, color, on) { R(x, y, 54, 26, '#2a221a'); R(x, y, 54, 1, '#8d7a5e'); R(x, y + 19, 54, 9, '#54462f'); R(x, y + 19, 54, 1, '#8d7a5e'); R(x, y + 27, 54, 2, '#17120d'); display(R, x + 16, y + 3, 22, 13, color, on, 'radar'); display(R, x + 3, y + 3, 9, 6, color, on); display(R, x + 42, y + 3, 9, 6, color, on, 'wave'); R(x + 3, y + 13, 9, 3, '#17120d'); for (let i = 0; i < 16; i++) R(x + 3 + i * 3, y + 22 + i % 2 * 2, 2, 1, ['#f3a83b', '#58d3dd', '#8d7a5e', '#c5573e'][rnd() * 4 | 0]); }
+
+function printer(R, x, y, names) {
+  const on = () => names.some(deviceOn);
+  shade(R, x, y + 27, 22); R(x, y, 22, 28, '#4a4036'); R(x, y, 22, 1, '#a8967b'); R(x + 21, y, 1, 28, '#1f1914'); R(x + 3, y + 4, 16, 16, '#0f0c0a'); R(x + 3, y + 17, 16, 2, '#75654f'); R(x + 3, y + 23, 8, 2, '#17120d');
+  glow(x + 11, y + 14, 30, '#ffd27a', () => on() ? 1 : 0);
+  animated.push((D, t) => { const o = on(); D(x + 16, y + 23, 2, 2, o ? '#6be0a0' : '#5a3a30'); D(x + 3, y + 8, 16, 1, '#57493a'); const p = o ? Math.abs((t >> 1) % 20 - 10) : 1; if (o) { D(x + 3, y + 4, 16, 13, '#3d3016'); D(x + 7, y + 13, 8, 4, '#f3a83b'); D(x + 3, y + 8, 16, 1, '#a8967b'); } D(x + 4 + p, y + 7, 4, 4, '#a8967b'); D(x + 5 + p, y + 11, 1, 1, o ? '#fff' : '#75654f'); });
+}
+
+const FURNISH = {
+  command(c, R, x, y, w, h, k) {
+    const on = working('command'); for (const f of [16, 75, 177, 236]) wallConsole(R, x + f, y - 27, k, on);
+    const cx = x + w / 2, cy = y + 58; stripes(R, cx - 62, cy - 32, 124, 66);
+    shade(R, cx - 34, cy + 24, 68); for (const [i, col] of [[0, '#17120d'], [1, '#8d7a5e'], [2, '#54462f'], [7, '#1a1510'], [8, '#0b2226']]) { octagon(c, cx - 40 + i, cy - 21 + i, 80 - i * 2, 44 - i * 2, 13 - i / 2); c.fillStyle = col; c.fill(); }
+    glow(cx, cy, 82, k, () => .55 + on() * .45);
+    animated.push((D, t, C) => { C.strokeStyle = k; C.lineWidth = 1; const m = on() > .8 ? t : t / 4; for (let i = 0; i < 3; i++) { C.globalAlpha = .75 - i * .18; C.beginPath(); C.ellipse(cx, cy + 1, 9 + i * 8, 4 + i * 3.6, 0, m / 9 + i, m / 9 + i + 4.6); C.stroke(); } C.globalAlpha = .3; D(cx - 7, cy - 15, 14, 16, k); C.globalAlpha = .9; D(cx - 3, cy - 12 + Math.sin(t / 7) * 2, 6, 6, '#e8ffff'); C.globalAlpha = 1; });
+    desk(R, x + 26, y + 20, k, on); desk(R, x + w - 64, y + 20, k, on, 'wave'); desk(R, x + 26, y + 74, k, on, 'wave'); desk(R, x + w - 64, y + 74, k, on);
+  },
+  research(c, R, x, y, w, h, k) { const on = working('research'); display(R, x + 42, y - 23, 40, 15, k, on, 'radar'); shelf(R, x + 162, y - 10, ['#b9643f', '#6fb8ea', '#d6ae6e', '#7fd9a8']); shelf(R, x + 192, y - 10, ['#b69cff', '#d6ae6e', '#c5573e', '#e0d3b8']); desk(R, x + 24, y + 14, k, on); desk(R, x + 74, y + 14, k, on, 'wave'); desk(R, x + 120, y + 14, k, on); plant(R, x + 16, y + 58); crate(R, x + 206, y + 60); },
+  engineering(c, R, x, y, w, h, k) {
+    const on = working('engineering'); display(R, x + 156, y - 23, 40, 15, k, on, 'wave');
+    for (let i = 0; i < 7; i++) { R(x + 28 + i * 9, y - 22, 2, 9, '#a8967b'); R(x + 27 + i * 9, y - 22, 4, 3, ['#c5573e', '#c9892f', '#58d3dd'][i % 3]); }
+    box(R, x + 22, y + 14, 82, 14, 12, '#7d6340', '#54422d'); R(x + 28, y + 18, 12, 5, '#a8967b'); R(x + 44, y + 17, 5, 7, '#c5573e'); R(x + 90, y + 17, 9, 6, '#3f8f98');
+    animated.push((D, t) => { const m = on() > .8 ? t : 0, a = Math.round(Math.sin(m / 5) * 8), bx = x + 70; D(bx - 4, y + 11, 8, 6, '#c9892f'); D(bx - 1, y - 4, 3, 16, '#f3a83b'); D(Math.min(bx, bx + a), y - 6, Math.abs(a) + 4, 3, '#f3a83b'); D(bx + a, y - 4, 3, 13, '#a8967b'); if (on() > .8 && t % 4 < 2) { D(bx + a, y + 10, 3, 3, '#fff3c0'); D(bx + a - 4, y + 8, 1, 1, '#ffd27a'); D(bx + a + 6, y + 12, 1, 1, '#ffd27a'); } });
+    desk(R, x + 122, y + 14, k, on); desk(R, x + 174, y + 14, k, on, 'wave'); crate(R, x + 14, y + 58); crate(R, x + 31, y + 62, '#4a3a27');
+  },
+  security(c, R, x, y, w, h, k) {
+    const on = working('security'); for (let i = 0; i < 5; i++) display(R, x + 22 + i * 36, y - 23, 28, 15, k, on, ['radar', 'lines', 'wave', 'lines', 'radar'][i]);
+    desk(R, x + 40, y + 14, k, on); desk(R, x + 138, y + 14, k, on, 'wave'); box(R, x + 92, y + 16, 30, 8, 14, '#4a4a4c', '#2a2a2d'); R(x + 104, y + 28, 6, 6, '#c9892f');
+    crate(R, x + 188, y + 60, '#3a3a3d');
+    animated.push((D, t) => { const o = on() > .8 && t % 8 < 4; D(x + 106, y + 13, 3, 3, o ? '#ff8b6b' : '#6a2f28'); });
+  },
+  laboratory(c, R, x, y, w, h, k) {
+    const cx = x + w / 2, on = () => pcOn() ? (crewIn('laboratory').length ? 1 : .7) : 0;
+    display(R, x + 28, y - 23, 44, 15, k, on, 'wave'); display(R, x + w - 72, y - 23, 44, 15, k, on);
+    shade(R, cx - 25, y + 46, 50); R(cx - 25, y - 14, 50, 61, '#2a2433'); R(cx - 25, y - 14, 50, 2, '#8d7a9e'); R(cx - 20, y - 8, 40, 46, '#0d0a14'); R(cx - 25, y + 40, 50, 7, '#3d3548');
+    glow(cx, y + 18, 84, k, on);
+    animated.push((D, t, C) => { const o = on(); for (let i = 0; i < 3; i++) { D(cx - 17 + i * 13, y - 5, 8, 40, o ? '#4b3a80' : '#1c1826'); if (o) { for (let j = 0; j < 4; j++) D(cx - 16 + i * 13, y - 4 + (j * 10 + (o === 1 ? t : t >> 1) + i * 4) % 38, 6, 2, j % 2 ? k : '#f0eaff'); } } D(cx - 2, y + 42, 4, 3, o ? '#6be0a0' : '#5a3a30'); });
+    desk(R, x + 28, y + 14, k, on); desk(R, x + w - 66, y + 14, k, on, 'wave');
+  },
+  archive(c, R, x, y, w, h, k) { const on = working('archive'), b = ['#b9643f', '#d6ae6e', '#7fd9a8', '#6fb8ea', '#e0d3b8', '#8d5a9e']; for (let i = 0; i < 4; i++) shelf(R, x + 18 + i * 29, y - 12, b); display(R, x + 152, y - 23, 40, 15, k, on); desk(R, x + 150, y + 14, k, on, 'wave'); box(R, x + 60, y + 36, 40, 8, 7, '#7d6340', '#54422d'); R(x + 65, y + 38, 9, 5, '#e0d3b8'); R(x + 78, y + 37, 9, 5, '#e0d3b8'); plant(R, x + 14, y + 58); plant(R, x + 194, y + 58); },
+  home(c, R, x, y, w, h, k) {
+    [['Qidi Plus 4', 'Qidi Plus 4 (protegida)'], ['Centauri Carbon 2', 'Centauri Carbon 2 (protegida)'], ['Ender 3 V2'], ['Anycubic Photon 4K · 1'], ['Anycubic Photon 4K · 2']].forEach((n, i) => printer(R, x + 16 + i * 25, y + 1, n));
+    R(x + 18, y - 23, 128, 12, '#17120d'); R(x + 18, y - 23, 128, 1, '#75654f');
+    animated.push(D => lights().slice(0, 40).forEach((e, i) => D(x + 21 + i % 20 * 6, y - 20 + (i / 20 | 0) * 5, 4, 3, e.state === 'on' ? '#ffd27a' : '#3a3026')));
+    const q = x + w - 90; // sala de estar encostada à direita
+    R(q, y + 26, 76, 40, '#5a3328'); R(q + 2, y + 28, 72, 36, '#7a4a38'); R(q + 6, y + 32, 64, 28, '#5a3328');
+    shade(R, q + 12, y + 30, 50); R(q + 12, y + 6, 50, 12, '#a0604a'); R(q + 12, y + 6, 50, 1, '#c98a70'); R(q + 16, y + 17, 42, 8, '#b87058'); R(q + 37, y + 17, 1, 8, '#7a4a38'); R(q + 8, y + 11, 7, 18, '#8a503c'); R(q + 59, y + 11, 7, 18, '#8a503c'); R(q + 12, y + 25, 50, 5, '#5a3328');
+    R(q + 69, y - 2, 9, 7, '#ffdf9a'); R(q + 73, y + 5, 1, 20, '#a8967b'); R(q + 70, y + 25, 7, 2, '#57493a'); glow(q + 72, y + 8, 60, '#ffc46b', () => .9); if (w > 245) plant(R, x + w - 104, y);
+  },
+  nas(c, R, x, y, w, h, k) {
+    for (let r = 0; r < 5; r++) { const rx = x + 18 + r * 32; shade(R, rx, y + 34, 27); R(rx, y - 20, 27, 55, '#3a3530'); R(rx, y - 20, 27, 1, '#a8967b'); R(rx + 26, y - 20, 1, 55, '#17120d'); R(rx + 2, y - 17, 23, 49, '#0b0908'); }
+    animated.push((D, t) => containers().slice(0, 60).forEach((q, i) => { const a = x + 21 + (i / 12 | 0) * 32, b = y - 16 + i % 12 * 4; D(a, b, 21, 3, '#2a2622'); const bad = sick(q), run = q.state === 'running'; D(a + 1, b + 1, 2, 1, bad ? (t % 8 < 4 ? '#ff6b5a' : '#5a2a24') : run ? '#6be0a0' : '#57493a'); if (run) D(a + 5 + (t * 3 + i * 7) % 13, b + 1, 1 + (t + i) % 3, 1, '#c9892f'); }));
+    glow(x + 98, y + 24, 92, k, () => containers().length ? .8 : .2);
+    ((inventory.nas || {}).storage || [{}, {}, {}, {}]).slice(0, 4).forEach((_, i) => { const dx = x + 180 + i * 11; R(dx, y - 20, 9, 55, '#17120d'); R(dx, y - 20, 9, 1, '#a8967b'); animated.push(D => { const d = ((inventory.nas || {}).storage || [])[i]; if (!d) return; const f = 1 - d.available / d.total, u = Math.round(f * 49); D(dx + 2, y + 32 - u, 5, u, f > .85 ? '#f3a83b' : '#3f8f98'); D(dx + 2, y + 32 - u, 5, 1, '#fff'); }); });
+    crate(R, x + 206, y + 56, '#3a3a3d');
+  },
+  media(c, R, x, y, w, h, k) {
+    const on = () => crewIn('media').length || ((inventory.media || {}).queue || []).length ? 1 : .55;
+    display(R, x + 58, y - 25, w - 116, 26, k, on, 'wave'); R(x + 40, y - 24, 12, 26, '#5a2438'); R(x + w - 52, y - 24, 12, 26, '#5a2438'); for (let i = 0; i < 3; i++) { R(x + 42 + i * 4, y - 24, 1, 26, '#8a3a56'); R(x + w - 50 + i * 4, y - 24, 1, 26, '#8a3a56'); }
+    for (let r = 0; r < 2; r++) for (let i = 0; i < 8; i++) { const sx = x + 46 + i * 20 + (i > 3 ? 6 : 0), sy = y + 16 + r * 18; R(sx, sy + 11, 16, 2, '#0006'); R(sx, sy, 16, 11, '#7a3048'); R(sx + 2, sy, 12, 7, '#a8486a'); R(sx + 2, sy, 12, 1, '#d47a98'); R(sx, sy + 7, 16, 4, '#5a2438'); }
+    R(x + 18, y - 6, 16, 32, '#2a221a'); R(x + 18, y - 6, 16, 1, '#8d7a5e'); R(x + 21, y - 1, 10, 10, '#0d0a08'); R(x + 23, y + 1, 6, 6, '#54462f'); R(x + 21, y + 13, 10, 10, '#0d0a08'); R(x + 23, y + 15, 6, 6, '#54462f');
+    R(x + w - 34, y - 6, 16, 32, '#2a221a'); R(x + w - 34, y - 6, 16, 1, '#8d7a5e'); R(x + w - 31, y - 1, 10, 10, '#0d0a08'); R(x + w - 29, y + 1, 6, 6, '#54462f'); R(x + w - 31, y + 13, 10, 10, '#0d0a08'); R(x + w - 29, y + 15, 6, 6, '#54462f');
+  },
+};
+
+// ── Tripulação: um residente por sala; cada passo em execução é um tripulante ao posto ──
+const SPOTS = { command: [[45, 42], [259, 42], [45, 96], [259, 96]], research: [[43, 36], [93, 36], [139, 36]], engineering: [[50, 40], [141, 36], [193, 36]], security: [[59, 36], [157, 36]], laboratory: [[47, 36], [209, 36]], archive: [[169, 36], [42, 34]], home: [[40, 38], [94, 38], [67, 38]], nas: [[62, 46], [126, 46], [160, 46]], media: [[126, 14], [80, 58]] };
+const FRONT = ['..aaaaaa..', '.abbbbbba.', '.akkkkkka.', '.akvvvvka.', '.akvvvvka.', '.abbbbbba.', '..cccccc..', '.bbbbbbbb.', 'bbbvvbbbab', 'b.bbbbbb.b', 'b.bbbbbb.b', '..cccccc..'];
+const BACK = ['..aaaaaa..', '.abbbbbba.', '.abbbbbba.', '.abbbbbba.', '.abbbbbba.', '.abbbbbba.', '..cccccc..', '.bccccccb.', 'bbcvccvcbb', 'b.cccccc.b', 'b.cccccc.b', '..cccccc..'];
+function person(D, x, y, color, pose, t) {
+  const map = { a: '#f6efe2', b: '#cfc5b4', c: '#8a7f70', k: '#1b1713', v: color }, art = pose === 'work' ? BACK : FRONT;
+  x = Math.round(x) - 5; y = Math.round(y) - 17; D(x, y + 16, 10, 2, '#0007');
+  const bob = pose === 'walk' && t % 4 < 2 ? 1 : 0;
+  art.forEach((row, j) => { for (let i = 0; i < 10; i++) if (map[row[i]]) D(x + i, y + j - bob, 1, 1, map[row[i]]); });
+  const step = pose === 'walk' ? (t % 4 < 2 ? 1 : -1) : 0;
+  D(x + 2, y + 12 - bob, 2, 4 - (step > 0), '#8a7f70'); D(x + 6, y + 12 - bob, 2, 4 - (step < 0), '#8a7f70');
+  if (pose === 'work') { D(x + (t % 4 < 2 ? 0 : 9), y + 6, 1, 3, '#f6efe2'); }
+}
+function crewStep(id, t) {
+  const [rx, ry, rw, rh] = world.rooms[id], list = crew[id] || (crew[id] = []), jobs = crewIn(id), want = Math.max(1, Math.min(jobs.length, 8));
+  const aisle = rh - 14, spots = SPOTS[id];
+  while (list.length < want) list.push({ x: rw / 2 + list.length * 14 - 20, y: aisle, wait: 0, tx: rw / 2 });
+  list.length = want;
+  list.forEach((p, i) => {
+    const busy = i < jobs.length, spot = busy && spots[i]; let tx, ty;
+    if (spot) { tx = Math.min(spot[0], rw - 20); ty = spot[1] + WALL + 8; }
+    else { if (--p.wait <= 0 && Math.abs(p.x - p.tx) < 2) { p.wait = busy ? 8 : 40 + Math.random() * 90; p.tx = 24 + Math.random() * (rw - 48); } tx = p.wait > 0 && !busy ? p.x : p.tx; ty = aisle; }
+    // Anda pelo corredor da frente e só depois sobe ao posto, para não atravessar os móveis
+    const far = Math.abs(p.x - tx) > 1.5; let pose = 'stand';
+    if (far && p.y < aisle - 1) { p.y += 1.5; pose = 'walk'; } else if (far) { p.x += Math.sign(tx - p.x) * 1.5; pose = 'walk'; } else if (Math.abs(p.y - ty) > 1.5) { p.y += Math.sign(ty - p.y) * 1.5; pose = 'walk'; } else if (spot) pose = 'work';
+    p.pose = pose; p.busy = busy;
+  });
+}
+function drawCrew(D, t) {
+  for (const id in ROOMS) { const [rx, ry] = world.rooms[id]; for (const p of [...(crew[id] || [])].sort((a, b) => a.y - b.y)) { const x = rx + p.x, y = ry + p.y; person(D, x, y, ROOMS[id].color, p.pose, t); if (p.busy) { const bx = Math.round(x) + 6, by = Math.round(y) - 27; D(bx, by, 13, 8, '#0d0a08'); D(bx + 1, by + 1, 11, 6, ROOMS[id].color); for (let i = 0; i < 3; i++) D(bx + 3 + i * 3, by + (((t >> 2) % 3) === i ? 3 : 4), 1, 1, '#0d0a08'); } } }
+}
+
+function drawWorld(t) {
+  const c = frame.getContext('2d'), D = painter(c);
+  c.globalCompositeOperation = 'copy'; c.drawImage(base, 0, 0); c.globalCompositeOperation = 'source-over';
+  for (const a of animated) a(D, t, c);
+  drawCrew(D, t);
+  const l = light.getContext('2d'); l.globalCompositeOperation = 'source-over'; l.fillStyle = '#a39a98'; l.fillRect(0, 0, light.width, light.height); l.globalCompositeOperation = 'lighter';
+  for (const g of glows) { const v = g.on(); if (!v) continue; const x = g.x / 4, y = g.y / 4, r = g.r / 4, a = l.createRadialGradient(x, y, 0, x, y, r); l.globalAlpha = .6 * v; a.addColorStop(0, g.color); a.addColorStop(1, '#0000'); l.fillStyle = a; l.fillRect(x - r, y - r, r * 2, r * 2); }
+  l.globalAlpha = 1;
+  c.globalCompositeOperation = 'multiply'; c.imageSmoothingEnabled = true; c.drawImage(light, 0, 0, world.w, world.h);
+  c.globalCompositeOperation = 'destination-in'; c.drawImage(base, 0, 0); c.globalCompositeOperation = 'source-over';
+}
+
+// ── Espaço, câmara e gestos ──
+const screen = $('space'), S = screen.getContext('2d'); let sky, cam = { x: 0, y: 0, s: 1 }, goal = null, free = false;
+function drawSky() {
+  const w = Math.ceil(innerWidth / 2), h = Math.ceil(innerHeight / 2); sky = canvasOf(w, h); const c = sky.getContext('2d'), R = painter(c); seed = 99; R(0, 0, w, h, '#050406');
+  const blob = (x, y, r, k) => { const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, k); g.addColorStop(1, '#0000'); c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2); };
+  for (let i = 0; i < 16; i++) blob(w * (i % 2 ? .82 : .1) + (rnd() - .5) * w * .3, rnd() * h, 30 + rnd() * w * .13, ['#5a1f6a38', '#1f3f6a35', '#6a2f1f2c', '#1f5a4a22'][i % 4]);
+  for (let i = 0; i < w * h / 520; i++) { const b = rnd(); R(rnd() * w, rnd() * h, 1, 1, b > .93 ? '#fff' : b > .7 ? '#a9b8d0' : '#4d5262'); }
+  const px = w * .02, py = h * 1.02, r = h * .3; c.save(); c.beginPath(); c.arc(px, py, r, 0, 7); c.clip(); const g = c.createRadialGradient(px + r * .5, py - r * .6, r * .1, px, py, r); g.addColorStop(0, '#4f7ea6'); g.addColorStop(.5, '#1d3d59'); g.addColorStop(1, '#0a1420'); c.fillStyle = g; c.fillRect(px - r, py - r, r * 2, r * 2); c.lineCap = 'round'; for (let i = 0; i < 46; i++) { const a = -2.6 + rnd() * 2.2, q = r * (.35 + rnd() * .62); c.strokeStyle = ['#dcecf512', '#dcecf51c', '#0a203018'][i % 3]; c.lineWidth = 1 + rnd() * r * .035; c.beginPath(); c.ellipse(px, py + r * .15, q, q * .93, 0, a, a + .12 + rnd() * .5); c.stroke(); } blob(px - r * .5, py + r * .1, r * 1.2, '#02060ccc'); c.restore(); blob(px + r * .1, py - r * .2, r * 1.35, '#4a90c820');
+}
+function area() { // zona livre entre o topo, a doca e o painel aberto
+  const open = !$('drawer').hidden, m = small(), top = m ? 84 : 62, bottom = m ? (open ? innerHeight * .68 : 74) : 80;
+  const left = innerWidth > 1200 && !open && !$('missions').hidden ? 290 : 0;
+  return { x: 10 + left, y: top, w: innerWidth - 20 - left - (open && !m ? 418 : 0), h: innerHeight - top - bottom };
+}
+function view(id) {
+  const a = area(), r = id ? world.rooms[id] : [0, 0, world.w, world.h], pad = id ? 26 : 0, label = 26;
+  const s = Math.min(a.w / (r[2] + pad * 2), (a.h - label) / (r[3] + pad * 2 + (id ? HULL : 0)), id ? 4 : 3);
+  return { s, x: a.x + a.w / 2 - (r[0] + r[2] / 2) * s, y: a.y + (a.h - label) / 2 - (r[1] + r[3] / 2) * s };
+}
+function look(id, now) { free = false; goal = view(id); if (now || calm) { cam = { ...goal }; goal = null; } paint(); }
+function zoom(k, x = innerWidth / 2, y = innerHeight / 2) { const from = goal || cam, s = Math.max(view('').s * .7, Math.min(6, from.s * k)), f = s / from.s; free = true; goal = { s, x: x - (x - from.x) * f, y: y - (y - from.y) * f }; if (calm) { cam = goal; goal = null; } paint(); }
+function paint() {
+  const d = Math.min(devicePixelRatio || 1, 2), W = Math.round(innerWidth * d), H = Math.round(innerHeight * d); if (screen.width !== W || screen.height !== H) { screen.width = W; screen.height = H; }
+  S.setTransform(d, 0, 0, d, 0, 0); S.imageSmoothingEnabled = false; S.drawImage(sky, 0, 0, innerWidth, innerHeight); S.drawImage(frame, cam.x, cam.y, world.w * cam.s, world.h * cam.s);
+  if (selected) { const [x, y, w, h] = world.rooms[selected]; S.save(); S.translate(cam.x, cam.y); S.scale(cam.s, cam.s); octagon(S, x - 1, y - 1, w + 2, h + 2, CUT); S.strokeStyle = ROOMS[selected].color; S.lineWidth = 1; S.stroke(); S.restore(); }
+  for (const b of $('labels').children) { const [x, y, w, h] = world.rooms[b.dataset.room]; b.style.transform = `translate(${Math.round(cam.x + (x + w / 2) * cam.s)}px,${Math.round(cam.y + (y + h + 3) * cam.s)}px) translateX(-50%)`; }
+}
+const roomAt = (px, py) => { const x = (px - cam.x) / cam.s, y = (py - cam.y) / cam.s; return Object.keys(ROOMS).find(id => { const r = world.rooms[id]; return x > r[0] && x < r[0] + r[2] && y > r[1] && y < r[1] + r[3] + HULL; }); };
+const fingers = new Map(); let moved = 0, gap = 0;
+screen.onpointerdown = e => { screen.setPointerCapture(e.pointerId); fingers.set(e.pointerId, e); if (fingers.size === 1) moved = 0; gap = 0; };
+screen.onpointermove = e => {
+  const last = fingers.get(e.pointerId); if (!last) { screen.classList.toggle('over', !!roomAt(e.clientX, e.clientY)); return; }
+  fingers.set(e.pointerId, e); const dx = e.clientX - last.clientX, dy = e.clientY - last.clientY; moved += Math.abs(dx) + Math.abs(dy); if (moved < 6) return;
+  goal = null; free = true; screen.classList.add('drag');
+  if (fingers.size === 2) { const [a, b] = [...fingers.values()], g = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (gap) { zoom(g / gap, (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2); cam = goal || cam; goal = null; } gap = g; } else { cam.x += dx; cam.y += dy; }
+  paint();
+};
+screen.onpointerup = screen.onpointercancel = e => { const click = e.type === 'pointerup' && fingers.size === 1 && moved < 6; fingers.delete(e.pointerId); gap = 0; screen.classList.remove('drag'); if (click) { const id = roomAt(e.clientX, e.clientY); if (id) openRoom(id); else if (panel) closePanel(); } };
+screen.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0015), e.clientX, e.clientY); }, { passive: false });
+$('zoomIn').onclick = () => zoom(1.35); $('zoomOut').onclick = () => zoom(1 / 1.35);
+$('all').onclick = () => { closePanel(); look(''); };
+let shape = ''; addEventListener('resize', () => { drawSky(); const was = world; if ((innerWidth / innerHeight < .85 ? TALL : WIDE) !== was) { crew = {}; build(); drawWorld(tick); } const now = innerWidth + 'x' + innerHeight; if (now !== shape) { shape = now; look(selected, true); } });
+
+// Só pinta quando há movimento: 12 quadros/s, parado com o separador escondido
+let lastStep = 0;
+function loop(now) {
+  requestAnimationFrame(loop); if (document.hidden) return; let dirty = false;
+  if (goal) { const k = .2; for (const p of ['x', 'y', 's']) cam[p] += (goal[p] - cam[p]) * k; if (Math.abs(goal.s - cam.s) < .002 && Math.abs(goal.x - cam.x) + Math.abs(goal.y - cam.y) < .6) { cam = goal; goal = null; } dirty = true; }
+  if (now - lastStep > (calm ? 1000 : 83)) { lastStep = now; if (!calm) tick++; for (const id in ROOMS) for (let i = 0; i < (calm ? 400 : 1); i++) crewStep(id, tick); drawWorld(tick); dirty = true; }
+  if (dirty) paint();
+}
+
+// ───────────────────────── Painel lateral ─────────────────────────
+const TITLES = { mission: 'Nova missão', queue: 'Fila de trabalho', routines: 'Rotinas', crew: 'Chat local' };
+let opener = null;
+function openPanel(name, { focus = true } = {}) {
+  if (!panel) opener = document.activeElement; panel = name; $('drawer').hidden = false;
+  for (const s of document.querySelectorAll('[data-panel]')) s.hidden = s.dataset.panel !== name;
+  for (const b of document.querySelectorAll('[data-open]')) b.setAttribute('aria-expanded', String(b.dataset.open === name));
+  if (name !== 'room') selected = '';
+  $('drawerTitle').textContent = name === 'room' ? ROOMS[selected].name : TITLES[name]; $('drawer').scrollTop = 0;
+  render(true); if (focus) $('drawerTitle').focus({ preventScroll: true });
+  if (name === 'routines') loadRoutines(); if (name === 'crew') { loadProfiles(); loadLocal(); }
+  if (name !== 'room' && !free) look('');
+}
+function closePanel() { if (!panel) return; panel = ''; selected = ''; $('drawer').hidden = true; for (const b of document.querySelectorAll('[data-open]')) b.setAttribute('aria-expanded', 'false'); if (opener && opener.isConnected) opener.focus({ preventScroll: true }); render(); look(''); }
+function openRoom(id) {
+  selected = id; openPanel('room'); look(id);
+  $('roomAbout').textContent = ROOMS[id].about; const show = !!ROUTES[id]; $('inventory').hidden = !show;
+  if (show) { $('inventoryTitle').textContent = { home: 'Aparelhos', nas: 'Servidor', media: 'Downloads' }[id]; $('homeFilters').hidden = id !== 'home'; $('deviceFilter').value = ''; $('devices').replaceChildren(); $('inventoryStatus').textContent = 'A consultar…'; if (inventory[id]) renderInventory(); loadInventory(id); }
+  if (id === 'command') loadChats(); if (id === 'laboratory') loadLocal();
+}
+function newMission(project) { if (project && [...$('project').options].some(o => o.value === project)) $('project').value = project; openPanel('mission', { focus: false }); $('objective').focus(); }
+$('close').onclick = closePanel;
+addEventListener('keydown', e => { if (e.key === 'Escape' && panel && !$('ask').open) closePanel(); });
+for (const b of document.querySelectorAll('[data-open]')) b.onclick = () => panel === b.dataset.open ? closePanel() : b.dataset.open === 'mission' ? newMission() : openPanel(b.dataset.open);
+$('gActive').onclick = $('gWaiting').onclick = () => openPanel('queue'); $('gLocal').onclick = () => openRoom('laboratory');
+
+for (const id in ROOMS) { const b = node('button'); b.type = 'button'; b.dataset.room = id; b.append(node('strong', ROOMS[id].name), node('span', '…')); b.onclick = () => openRoom(id); $('labels').append(b); }
+
+const drawn = {};
+function fill(id, data, make, blank) { // só refaz a lista quando os dados mudam, para não perder o foco nem cliques a meio
+  const key = JSON.stringify(data); if (drawn[id] === key) return; drawn[id] = key;
+  const items = data.map(make); $(id).replaceChildren(...(items.length ? items : [node('p', blank, 'muted')]));
+}
+function item(title, lines = [], state) { const e = node('div', null, 'item'); e.append(node('strong', title)); if (state) { const s = node('span', status(state), 'state'); s.dataset.state = state; e.append(s); } for (const l of lines) if (l) e.append(node('small', l)); return e; }
+function actions(...buttons) { const r = node('div', null, 'actions'); r.append(...buttons); return r; }
+
+function render(force) {
+  if (force) for (const k in drawn) delete drawn[k];
+  const all = (snapshot || {}).workers || [], queue = (snapshot || {}).queue || [];
+  for (const b of $('labels').children) { const id = b.dataset.room; b.lastChild.textContent = snapshot ? roomLine(id) : '…'; b.setAttribute('aria-pressed', String(selected === id)); b.dataset.active = String(crewIn(id).length > 0); b.dataset.bad = String(id === 'nas' && containers().some(sick)); }
+  if (!snapshot) return;
+  const waiting = queue.filter(q => q.status === 'queued').length, stuck = queue.filter(q => q.status !== 'running').length;
+  drawMissions(all);
+  $('active').textContent = all.filter(w => w.status === 'running').length; $('waiting').textContent = waiting; $('queueBadge').hidden = !stuck; $('queueBadge').textContent = stuck;
+  $('queueState').textContent = snapshot.paused ? 'Em pausa. As missões novas ficam à espera.' : 'Ativa. As missões arrancam sozinhas.'; $('pause').textContent = snapshot.paused ? 'Retomar fila' : 'Pausar fila';
+  if (panel === 'queue') fill('queue', queue, q => {
+    const e = item(q.title || 'Missão', [q.status === 'running' ? '' : REASON[q.reason] || (/ /.test(q.reason) ? q.reason : '')], q.status), row = actions(); if (q.chat_id) row.append(button('Ver conversa', () => openChat(q.chat_id)));
+    if (['interrupted', 'stopped'].includes(q.status)) row.append(button('Retomar', async () => { await api('/api/chat/queue/retry', { task_id: q.id }); notice('Missão de volta à fila.'); await refresh(); }));
+    if (['queued', 'interrupted'].includes(q.status)) row.append(button('Cancelar', async () => { if (await ask('Cancelar «' + q.title + '»?', 'Cancelar missão')) { await api('/api/chat/queue/cancel', { task_id: q.id }); notice('Missão cancelada.'); await refresh(); } }));
+    if (q.status === 'running') row.append(button('Parar', async () => { if (await ask('Parar «' + q.title + '»? O trabalho feito até agora fica na conversa.', 'Parar missão')) { await api('/api/chat/stop', { id: q.chat_id }); notice('Missão parada.'); await refresh(); } }));
+    e.append(row); return e;
+  }, 'Não há missões à espera nem a correr.');
+  if (panel !== 'room') return;
+  fill('workers', all.filter(w => w.room === selected).map(w => ({ ...w, live: w.status === 'running' ? live[w.chat_id] : null })), w => {
+    const deps = (w.depends_on || []).map(d => (all.find(o => o.id === d && o.chat_id === w.chat_id) || {}).title || d);
+    const l = w.live, named = w.title && w.title !== w.model;
+    const e = item(named ? w.title : missionName(w.chat_id), [w.model, l && l.note ? '' : w.status === 'running' ? w.step : '', deps.length ? 'Começa depois de: ' + deps.join(', ') : ''], w.status); if (l && l.note) e.append(node('p', l.note, 'now')); if (l && l.todos.length) e.append(taskList(l.todos)); if (w.chat_id) e.append(actions(button('Ver conversa', () => openChat(w.chat_id)))); return e;
+  }, 'Ninguém está a trabalhar nesta sala.');
+  const extra = [{ id: selected, chats: selected === 'command' ? chats : [], local: selected === 'laboratory' ? local : null }];
+  fill('roomExtra', extra, () => {
+    const box = node('div'); box.append(actions(button('Nova missão', () => newMission(PROJECT[selected]), 'primary'), ...(selected === 'laboratory' ? [button('Chat local', () => openPanel('crew'))] : [])));
+    if (selected === 'command' && chats.length) { box.append(node('h2', 'Últimas conversas')); for (const c of chats) { const e = item(c.title, [new Date(c.updated_at * 1000).toLocaleString('pt-PT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })]); e.append(actions(button('Abrir', () => openChat(c.id)))); box.append(e); } }
+    if (selected === 'laboratory' && local) { box.append(node('h2', 'PC fixo'), node('p', localText(), 'muted')); if ((local.models || []).length) box.append(node('h2', 'Modelos instalados')); for (const m of local.models || []) box.append(item(m.name, [bytes(m.size)])); }
+    return box;
+  }, '');
+}
+
+// ───────────────────────── Dados ─────────────────────────
+async function refresh() {
+  if (loading) return; loading = true;
+  try { snapshot = await api('/api/station'); if (online !== true) { $('connection').textContent = 'NAS ligado'; $('connection').dataset.bad = 'false'; } online = true; $('pause').disabled = false; render(); }
+  catch (e) { if (online !== false) { $('connection').textContent = 'Sem ligação ao NAS'; $('connection').dataset.bad = 'true'; fail(e); } online = false; $('pause').disabled = true; }
+  finally { loading = false; }
+}
+function drawMissions(all) { // cartões à esquerda: uma missão por conversa a correr
+  const ids = [...new Set(all.filter(w => w.status === 'running').map(w => w.chat_id))].slice(0, 3), was = $('missions').hidden;
+  $('missions').hidden = !ids.length || !!panel;
+  fill('missions', ids.map(id => { const w = all.find(x => x.chat_id === id && x.status === 'running'), l = live[id] || {}; return { id, room: w.room, name: missionName(id), model: w.model, note: l.note, todos: l.todos || [], time: l.since ? clock((Date.now() - l.since) / 1000) : '' }; }), m => {
+    const b = node('button', null, 'card'); b.type = 'button'; b.append(node('strong', m.name)); if (m.todos.length) b.append(taskList(m.todos.slice(0, 6))); else if (m.note) b.append(node('span', m.note));
+    b.append(node('small', [m.model, m.time].filter(Boolean).join(' · '))); b.onclick = () => openRoom(m.room); return b;
+  }, '');
+  if (was !== $('missions').hidden && !panel && !free) look('');
+}
+async function refreshLive() { // o mesmo estado ao vivo que a conversa mostra
+  const ids = [...new Set(((snapshot || {}).workers || []).filter(w => w.status === 'running' && w.chat_id).map(w => w.chat_id))].slice(0, 3), next = {};
+  await Promise.all(ids.map(async id => { try {
+    const j = (await api('/api/chat/job?id=' + encodeURIComponent(id))).job; if (!j || j.status !== 'running') return;
+    const note = [...(j.progress_events || [])].reverse().find(e => e.kind === 'update');
+    const since = Date.now() - j.elapsed_s * 1000, old = (live[id] || {}).since;
+    next[id] = { todos: (j.todos || []).map(({ text, status }) => ({ text, status })), note: note ? note.text.slice(0, 280) : '', since: old && Math.abs(old - since) < 5000 ? old : since };
+  } catch { if (live[id]) next[id] = live[id]; } }));
+  live = next; render();
+}
+$('pause').onclick = async () => { const b = $('pause'); b.disabled = true; try { const paused = !snapshot.paused; await api('/api/queue/policy', { paused }); notice(paused ? 'Fila em pausa.' : 'Fila retomada.'); snapshot.paused = paused; render(); } catch (e) { fail(e); } finally { b.disabled = online === false; } };
+async function loadChats() { try { chats = ((await api('/api/chats')).chats || []).filter(c => !c.archived).sort((a, b) => b.updated_at - a.updated_at).slice(0, 6).map(({ id, title, updated_at }) => ({ id, title, updated_at })); render(); } catch (e) { fail(e); } }
+
+const localText = () => !local ? 'A consultar o PC fixo…' : local.game_mode ? 'Em modo jogo: os modelos locais estão em pausa.' : pcOn() ? 'Ligado, com o Ollama pronto.' + (local.busy ? ' A placa gráfica está ocupada.' : '') : local.reason || 'Desligado ou sem o Ollama a correr.';
+async function loadLocal() {
+  try {
+    local = await api('/api/local/status'); $('local').textContent = local.game_mode ? 'em jogo' : pcOn() ? 'ligado' : 'desligado'; $('localDetail').textContent = localText();
+    const el = $('profileModel'), v = el.value, names = (local.models || []).map(m => m.name).join('|');
+    if (el.dataset.names !== names) { el.dataset.names = names; el.replaceChildren(new Option('Escolher automaticamente', '')); for (const m of local.models || []) el.add(new Option(m.name, 'local:' + m.name)); setModel(v); } render();
+  } catch { $('local').textContent = '?'; $('localDetail').textContent = 'Não consegui saber o estado do PC fixo.'; }
+}
+function setModel(v) { const el = $('profileModel'); if (v && ![...el.options].some(o => o.value === v)) el.add(new Option(v.replace(/^local:/, ''), v)); el.value = v || ''; }
+
+function showForm(form, opener_, show) { form.hidden = !show; opener_.hidden = show; if (show) { form.scrollIntoView({ block: 'nearest' }); form.querySelector('input:not([type=hidden])').focus(); } }
+async function loadProfiles() {
+  try { profiles = (await api('/api/local/assistants')).assistants || []; } catch (e) { return fail(e); }
+  delete drawn.assistants; fill('assistants', profiles, a => {
+    const e = item(a.name, [a.model_id ? a.model_id.replace(/^local:/, '') : 'Modelo escolhido automaticamente']);
+    e.append(actions(button('Conversar', async () => { const c = (await api('/api/chat/new', { project: 'nas', engine: 'local' })).chat; await api('/api/local/chat', { id: c.id, assistant_id: a.id }); openChat(c.id); }, 'primary'), button('Editar', () => editProfile(a)),
+      button('Apagar', async () => { if (await ask('Apagar «' + a.name + '»? Não dá para recuperar.', 'Apagar personagem')) { await api('/api/local/assistants/delete', { kind: 'assistants', id: a.id }); notice('Personagem apagada.'); await loadProfiles(); } }))); return e;
+  }, 'Ainda não criaste nenhuma personagem.');
+}
+function editProfile(a) { $('profile').reset(); $('profileFormTitle').textContent = a ? 'Editar ' + a.name : 'Nova personagem'; $('profileId').value = a ? a.id : ''; if (a) { $('profileName').value = a.name; $('profileSystem').value = a.system; $('profileExamples').value = a.examples || ''; $('profileMemory').checked = !!a.memory; } setModel(a ? a.model_id : ''); showForm($('profile'), $('newProfile'), true); }
+$('newProfile').onclick = () => editProfile(null); $('clearProfile').onclick = () => showForm($('profile'), $('newProfile'), false);
+
+async function loadRoutines() {
+  try { schedules = (await api('/api/schedules')).schedules || []; } catch (e) { return fail(e); }
+  delete drawn.routines; fill('routines', schedules, s => {
+    const mission = s.kind === 'maestro_prompt', known = mission || ['ha_toggle', 'docker_restart'].includes(s.kind), armed = known && s.enabled && (!mission || s.execute_real);
+    const chat = s.execute_real && (/chat-[\w-]+/.exec(s.last_result || '') || [])[0];
+    const e = item(s.name, [s.target, !known ? 'Rotina antiga, de um tipo que já não corre. Podes apagá-la.' : armed ? 'Corre todos os dias às ' + s.time_hhmm + '.' : mission && !s.execute_real ? 'Por ativar: ainda não corre sozinha.' : 'Em pausa.', known && (s.execute_real || !mission) && s.last_run ? 'Última vez: ' + s.last_run : '']), row = actions();
+    if (mission && !s.execute_real) row.append(button('Ativar', async () => { if (await ask('Correr «' + s.name + '» todos os dias às ' + s.time_hhmm + '? Pode usar modelos externos, dentro das quotas.', 'Ativar rotina')) { await api('/api/schedules/save', { ...s, execute_real: true, enabled: true, last_run: null, last_result: 'Agendado' }); notice('Rotina ativa, todos os dias às ' + s.time_hhmm + '.'); await loadRoutines(); } }, 'primary'));
+    else if (known) row.append(button(s.enabled ? 'Pausar' : 'Retomar', async () => { await api('/api/schedules/toggle', { id: s.id }); notice(s.enabled ? 'Rotina em pausa.' : 'Rotina retomada.'); await loadRoutines(); }));
+    if (known) row.append(button('Correr agora', async () => { if (!await ask('Correr «' + s.name + '» agora?', 'Correr agora')) return; const d = await api('/api/schedules/run', { id: s.id }), id = (/chat-[\w-]+/.exec(d.result || '') || [])[0]; notice(mission ? 'Rotina enviada para a fila.' : d.result, id ? { label: 'Ver conversa', run: () => openChat(id) } : {}); await Promise.all([loadRoutines(), refresh()]); }));
+    if (chat) row.append(button('Ver última conversa', () => openChat(chat))); if (mission) row.append(button('Editar', () => editRoutine(s)));
+    row.append(button('Apagar', async () => { if (await ask('Apagar a rotina «' + s.name + '»? Não dá para recuperar.', 'Apagar rotina')) { await api('/api/schedules/toggle', { id: s.id, delete: true }); notice('Rotina apagada.'); await loadRoutines(); } })); e.append(row); return e;
+  }, 'Ainda não há rotinas.');
+}
+function editRoutine(s) { $('routine').reset(); $('routineFormTitle').textContent = s ? 'Editar rotina' : 'Nova rotina'; $('routineId').value = s ? s.id : ''; if (s) { $('routineName').value = s.name; $('routineTime').value = s.time_hhmm; $('routineText').value = s.target; $('approveRoutine').checked = !!s.execute_real; } showForm($('routine'), $('newRoutine'), true); }
+$('newRoutine').onclick = () => editRoutine(null); $('cancelRoutine').onclick = () => showForm($('routine'), $('newRoutine'), false);
+
+function submit(form, fn) { form.onsubmit = async e => { e.preventDefault(); const b = form.querySelector('button.primary'); if (b.disabled) return; b.disabled = true; try { await fn(); } catch (err) { fail(err); } finally { b.disabled = false; } }; }
+submit($('mission'), async () => {
+  const goal = $('objective').value.trim(), project = $('project').value; if (!goal) return notice('Escreve primeiro o objetivo.', { bad: true });
+  // A mesma tentativa reutiliza conversa e chave, para um reenvio após falha não duplicar a missão
+  if (!submission || submission.goal !== goal || submission.project !== project) { const c = (await api('/api/chat/new', { project, engine: 'auto' })).chat; submission = { id: c.id, project, goal, key: Date.now() + '-' + Math.random() }; }
+  const id = submission.id; await api('/api/chat/send', { id, project, engine: 'auto', text: goal, images: [], docs: [], request_id: submission.key });
+  submission = null; $('objective').value = ''; notice(snapshot && snapshot.paused ? 'Missão guardada. A fila está em pausa.' : 'Missão enviada.', { label: 'Ver conversa', run: () => openChat(id) }); openPanel('queue'); await refresh();
+});
+submit($('profile'), async () => { await api('/api/local/assistant/save', { id: $('profileId').value, name: $('profileName').value, system: $('profileSystem').value, examples: $('profileExamples').value, model_id: $('profileModel').value, memory: $('profileMemory').checked }); notice('Personagem guardada.'); showForm($('profile'), $('newProfile'), false); await loadProfiles(); });
+submit($('routine'), async () => {
+  const id = $('routineId').value, old = schedules.find(s => s.id === id) || {}; await api('/api/schedules/save', { ...old, name: $('routineName').value, time_hhmm: $('routineTime').value, target: $('routineText').value, kind: 'maestro_prompt', execute_real: true, enabled: old.execute_real ? old.enabled : true, ...(old.execute_real ? {} : { last_run: null, last_result: 'Agendado' }) });
+  notice('Rotina guardada.'); showForm($('routine'), $('newRoutine'), false); await loadRoutines();
+});
+
+// ── Casa, NAS e Media ──
+const ROUTES = { home: '/api/station/home', nas: '/api/station/nas', media: '/api/media/queue' };
+function bytes(n) { if (n == null) return 'desconhecido'; const gb = n / 1e9; return gb >= 1000 ? (gb / 1000).toFixed(1).replace('.', ',') + ' TB' : gb.toFixed(1).replace('.', ',') + ' GB'; }
+function metric(title, detail, pct) { const e = item(title, [detail]); if (Number.isFinite(pct)) { const m = node('div', null, 'meter'), i = node('i'); i.style.width = Math.max(0, Math.min(100, pct)) + '%'; i.dataset.high = String(pct > 85); m.append(i); e.append(m); } return e; }
+const EXTRA = /LED$|Atualização automática|Desligar automático|por inatividade|protegida/i; // opções dos aparelhos: vão depois dos aparelhos
+function renderInventory() {
+  const room = selected, d = inventory[room]; if (!d || !ROUTES[room]) return; const out = [];
+  $('inventoryStatus').textContent = d.error || 'Visto às ' + new Date((d.checked_at || d.updated_at || Date.now() / 1000) * 1000).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+  if (d.error) { delete drawn.devices; return $('devices').replaceChildren(); }
+  const q = $('deviceFilter').value.toLowerCase().trim(), key = JSON.stringify([room, q, $('showSensors').checked, d.entities || d.containers || d.queue, d.storage, d.host && Math.round(d.host.memory_available / 1e8), d.recent]); if (drawn.devices === key) return; drawn.devices = key;
+  if (room === 'home') {
+    for (const x of (d.entities || []).filter(x => (x.controllable || $('showSensors').checked) && (!q || x.name.toLowerCase().includes(q))).sort((a, b) => b.controllable - a.controllable || EXTRA.test(a.name) - EXTRA.test(b.name) || (b.state === 'on') - (a.state === 'on') || a.name.localeCompare(b.name, 'pt'))) {
+      const e = item(x.name, x.controllable && ['on', 'off'].includes(x.state) ? [] : [x.unit ? x.state + ' ' + x.unit : status(x.state)]);
+      if (x.controllable && ['on', 'off'].includes(x.state)) { e.classList.add('switch'); const on = x.state === 'on', b = button(on ? 'Ligado' : 'Desligado', async () => {
+        if (!await ask((on ? 'Desligar «' : 'Ligar «') + x.name + '»?', on ? 'Desligar' : 'Ligar')) return;
+        try { await api('/api/station/home/action', { entity_id: x.entity_id, action: on ? 'turn_off' : 'turn_on', expected_state: x.state }); notice((on ? 'Ordem para desligar «' : 'Ordem para ligar «') + x.name + '» aceite.'); } finally { setTimeout(() => loadInventory('home'), 900); }
+      }); b.dataset.on = String(on); b.setAttribute('aria-label', x.name + ': ' + status(x.state) + '. ' + (on ? 'Desligar' : 'Ligar')); e.append(b); }
+      out.push(e);
+    }
+  } else if (room === 'nas') {
+    const h = d.host || {}; if (h.memory_total) out.push(metric('Memória', bytes(h.memory_available) + ' livres de ' + bytes(h.memory_total), 100 * (1 - h.memory_available / h.memory_total)));
+    for (const s of d.storage || []) out.push(metric(s.mount === '/' ? 'Disco do sistema' : s.mount.replace(/^\/srv\//, ''), bytes(s.available) + ' livres de ' + bytes(s.total), 100 * (1 - s.available / s.total)));
+    out.push(node('h2', 'Contentores')); const rank = c => sick(c) ? 0 : c.state === 'running' ? 2 : 1;
+    for (const c of [...(d.containers || [])].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))) out.push(item(c.name, [sick(c) ? 'Com problemas: ' + c.status : c.state === 'running' ? 'A correr' : 'Parado (' + c.status + ')']));
+    for (const v of Object.values(d.errors || {})) out.push(node('p', v, 'muted'));
+  } else {
+    for (const x of d.queue || []) out.push(metric(x.title || 'Sem título', [x.status_label || x.status, x.timeleft].filter(Boolean).join(' · '), Number(x.progress || 0)));
+    if (!(d.queue || []).length) out.push(node('p', 'Nada a descarregar agora.', 'muted'));
+    if ((d.recent || []).length) out.push(node('h2', 'Adicionados há pouco')); for (const x of d.recent || []) out.push(item(x.title + (x.year ? ' (' + x.year + ')' : ''), [x.status_label]));
+    for (const v of d.errors || []) out.push(node('p', v, 'muted'));
+  }
+  $('devices').replaceChildren(...(out.length ? out : [node('p', 'Nada encontrado com esse nome.', 'muted')]));
+}
+async function loadInventory(room) {
+  if (inventoryBusy[room]) return; inventoryBusy[room] = true;
+  try { inventory[room] = await api(ROUTES[room]); } catch (e) { inventory[room] = { error: e.message }; } finally { inventoryBusy[room] = false; }
+  render(); if (selected === room) renderInventory();
+}
+$('deviceFilter').oninput = $('showSensors').onchange = renderInventory;
+$('refreshInventory').onclick = async () => { const b = $('refreshInventory'); b.disabled = true; $('inventoryStatus').textContent = 'A atualizar…'; await loadInventory(selected); b.disabled = false; };
+
+// ───────────────────────── Arranque ─────────────────────────
+drawSky(); build(); drawWorld(0); shape = innerWidth + 'x' + innerHeight; look('', true); requestAnimationFrame(loop);
+refresh().then(refreshLive); loadLocal(); loadInventory('home'); loadInventory('nas'); loadInventory('media');
+api('/api/folders').then(d => { for (const f of d.folders || []) if (f.id === 'nas') $('project').options[0].textContent = f.name; else if (f.id) $('project').add(new Option(f.name, f.id)); }).catch(() => {});
+const every = (ms, fn) => setInterval(() => { if (!document.hidden) fn(); }, ms);
+every(4000, refresh); every(6000, refreshLive); every(15000, loadLocal); every(15000, () => loadInventory('home')); every(60000, () => loadInventory('nas')); every(300000, () => loadInventory('media'));
