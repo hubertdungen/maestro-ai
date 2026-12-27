@@ -21,10 +21,23 @@ A estação é uma vista web opcional do Maestro, servida no mesmo processo Pyth
 5. Resultados, artefactos, logs e telemetria de quota por missão na estação, reutilizando os registos existentes. As rotinas devem expor conclusão real com associação ao chat.
 6. Integrações n8n e MCP com permissões explícitas e auditoria.
 
-## Aplicação da integração (pendente)
+## Segurança e instalação no NAS
 
-Os ficheiros independentes estão neste ramo. As alterações aos três ficheiros existentes estão em `docs/station-integration.patch`, que não contém credenciais. A aplicação directa foi suspensa devido a uma credencial previamente exposta no repositório. Primeiro revogar/rodar a credencial, configurar o valor no ambiente privado do NAS e remover os segredos do código. Depois rever o diff e, num checkout actualizado, executar `git apply --check docs/station-integration.patch` e `git apply docs/station-integration.patch` apenas se a verificação passar. Caso haja conflitos, adaptar os hunks manualmente, sem restaurar segredos. Não fazer merge ou deploy antes dos testes.
+Credenciais removidas do código: Home Assistant, webhook antigo, Radarr e Sonarr. Revogar os valores antigos (também disponíveis no histórico público), desactivar o webhook exposto e gerar novos. Executar como o utilizador do serviço Maestro, no NAS:
 
+```bash
+python3 tools/configure_service_secrets.py
+```
+
+As credenciais ficam em `~/.config/maestro/services.json`, modo 0600, ou em variáveis de ambiente. O endereço do HA é configurável por `MAESTRO_HA_URL`; por omissão usa localhost. Radarr/Sonarr podem ler a chave do seu config.xml local. Sem credencial válida, a integração falha fechada. Não colocar tokens em comandos, issues ou commits. Rodar credenciais também invalida os valores ainda presentes no histórico; não reescrever histórico sem uma operação coordenada separada.
+
+## Inventário dinâmico
+
+- Sala Casa: estados reais da API HA; alterações, novos dispositivos e remoções são reflectidos ao actualizar. Switches, luzes, input_boolean e ventoinhas on/off têm controlos explícitos. As restantes entidades são de leitura (pessoas, trackers e câmaras omitidos por privacidade). O servidor valida o estado actual antes de chamar um serviço; pedidos com estados obsoletos ou serviços arbitrários são recusados. Sem automatismo de controlo novo para agentes.
+- Sala Pavilion-NAS: Docker ps, discos físicos montados, RAM, carga e uptime; leitura apenas. Erros de cada fonte apresentados separadamente.
+- Sala Media: fila já existente no Maestro; carregamento por escolha deliberada, sem polling de catálogos grandes.
+- Trabalhos reais atribuídos aos projectos Casa, NAS ou Media são visualizados nos seus departamentos. A sala não declara que uma entidade concreta foi manipulada se não houver essa evidência.
+- Telemetria da sala apenas enquanto visível: HA 15 s (cache servidor 10 s), NAS 30 s (cache servidor 30 s). A fila existente consulta a cada 4 s. Sem Node, Electron, Tauri, WebGL ou inferência extra.
 ## Teste e lançamento
 
 ```bash
