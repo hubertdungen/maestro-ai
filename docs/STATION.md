@@ -10,6 +10,13 @@ A licença MIT do StarNet cobre só o código: o nome, o logótipo, a arte e os 
 - Há um só painel (`#drawer`), com cinco conteúdos: sala, nova missão, fila, rotinas e chat local.
 - Cada missão a correr mostra as suas tarefas, a última nota do agente e o tempo, lidos de `GET /api/chat/job` a cada seis segundos (no máximo três conversas).
 
+## Ações e conversas
+
+- `GET /api/station/talk`: conversas entre agentes das missões a correr e das últimas seis com mais do que um agente, montadas a partir do plano executado (`workflows/*.json`). Só leva texto que foi mesmo entregue: pedido, plano, tarefas, resultados, erros e orientações. Nada é inventado nem pedido a um modelo.
+- Cada agente em `GET /api/station` leva `acts`, as últimas ações públicas dele. A estação mostra-as como ícone por cima da cabeça, etiqueta ao aproximar e lista no painel da sala.
+- O Maestro é a personagem dourada do Comando. As tarefas dele seguem num drone; os agentes levam os resultados a pé até à sala de quem os recebe.
+- «Conversas» tem as decisões do Maestro e o registo completo, com «Rever na estação» para repetir uma missão já feita.
+
 ## Contratos
 
 - `GET /api/station`: contrato versionado de leitura, com estado da fila e nós do DAG das missões reais. Não cria chamadas de inferência. O navegador consulta a cada quatro segundos enquanto visível.
@@ -50,7 +57,7 @@ As credenciais ficam em `~/.config/maestro/services.json`, modo 0600, ou em vari
 
 ```bash
 python3 -m unittest discover -s tests -p test_station.py -v
-python3 -m unittest discover -s tests -q
+PYTHONPATH=$PWD MAESTRO_APP_DIR=$PWD python3 -m unittest discover -s tests -q  # sem isto, uma cópia de trabalho pode importar os módulos de produção
 node --check ui/station.js
 NODE_PATH=/pasta/node_modules CHROME_PATH=/caminho/chrome node tests/test_station_browser.cjs  # todos os botões, com as APIs intercetadas
 ```

@@ -4,6 +4,8 @@
 <canvas id="space" aria-hidden="true"></canvas>
 <div id="labels" role="group" aria-label="Salas da estação"></div>
 
+<div id="talk"><button type="button" id="maestro" title="Ver as conversas">Maestro</button></div>
+
 <header>
   <a class="brand" href="/" title="Voltar ao Maestro"><img src="/icon.svg" alt=""><span>MAESTRO <b>STATION</b></span></a>
   <div class="gauges">
@@ -20,6 +22,7 @@
 
 <nav class="dock" aria-label="Ações">
   <button type="button" class="primary" data-open="mission">Nova missão</button>
+  <button type="button" data-open="talk">Conversas</button>
   <button type="button" data-open="queue">Fila <i id="queueBadge" hidden></i></button>
   <button type="button" data-open="routines">Rotinas</button>
   <button type="button" data-open="crew">Chat local</button>
@@ -44,6 +47,12 @@
     <form id="mission"><label>Projeto<select id="project" required><option value="nas">Pavilion-NAS</option></select></label><label>Objetivo<textarea id="objective" required maxlength="12000" rows="7" placeholder="Ex.: verifica porque é que o Bazarr não encontra legendas e corrige"></textarea></label><button class="primary">Enviar missão</button></form>
   </section>
 
+  <section data-panel="talk" hidden>
+    <h2>O Maestro agora</h2><p id="mindNow" class="muted">A consultar…</p>
+    <h2>Últimas decisões</h2><div id="mind" class="list"></div>
+    <h2>Entre os agentes</h2><p class="muted">O que foi mesmo dito em cada missão: pedidos, tarefas, resultados. Toca numa mensagem para a ler toda.</p><div id="dialogues"></div>
+  </section>
+
   <section data-panel="queue" hidden>
     <div class="row"><p id="queueState" class="muted">A consultar…</p><button id="pause" type="button" disabled>Pausar fila</button></div>
     <div id="queue" class="list"></div>
@@ -66,5 +75,5 @@
 </aside>
 
 <div id="notice" role="status" aria-live="polite" hidden><span id="noticeText"></span><button type="button" id="noticeAction" hidden></button></div>
-<dialog id="ask"><p id="askText"></p><div class="actions"><button type="button" id="askYes" class="primary"></button><button type="button" id="askNo">Cancelar</button></div></dialog>
+<dialog id="ask"><p id="askText"></p><textarea id="askInput" rows="4" maxlength="6000" aria-labelledby="askText" hidden></textarea><div class="actions"><button type="button" id="askYes" class="primary"></button><button type="button" id="askNo">Cancelar</button></div></dialog>
 </body></html>
