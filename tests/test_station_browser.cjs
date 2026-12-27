@@ -1,0 +1,108 @@
+// Clica em todos os botões da estação. As APIs são todas intercetadas: nada chega ao Maestro real.
+// NODE_PATH=/pasta/node_modules CHROME_PATH=/caminho/chrome node tests/test_station_browser.cjs
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path');
+const ui = f => fs.readFileSync(path.join(__dirname, '..', 'ui', f), 'utf8');
+
+const now = Date.now() / 1000;
+const DATA = {
+  '/api/station': { schema_version: 1, paused: false, checked_at: now,
+    queue: [{ id: 'q1', chat_id: 'c1', status: 'queued', reason: 'evaluating', title: 'Em fila' }, { id: 'q2', chat_id: 'c2', status: 'interrupted', reason: 'interrupted', title: 'Interrompida' }, { id: 'q3', chat_id: 'c3', status: 'running', reason: '', title: 'A correr' }],
+    workers: [{ chat_id: 'c3', id: 'w', title: 'Escrever código', status: 'running', model: 'codex', room: 'engineering', step: '', depends_on: [] }] },
+  '/api/chat/job': { job: { status: 'running', elapsed_s: 65, todos: [{ text: 'Ler o código', status: 'completed' }, { text: 'Corrigir o erro', status: 'in_progress' }], progress_events: [{ kind: 'update', text: 'Encontrei a causa.' }] } },
+  '/api/schedules': { schedules: [{ id: 's1', name: 'Legado', kind: 'maestro_prompt', time_hhmm: '09:00', target: 'Ver discos', enabled: true, last_result: 'Executado pelo Maestro' }, { id: 's2', name: 'Real', kind: 'maestro_prompt', time_hhmm: '10:00', target: 'Resumo', enabled: true, execute_real: true, last_result: 'Missão queued · chat-abc' }, { id: 's3', name: 'Antiga', kind: 'ha_check', time_hhmm: '02:00', target: 'x', enabled: true }] },
+  '/api/local/status': { state: 'available', reason: '', models: [{ name: 'qwen:4b', size: 3e9 }], busy: false, game_mode: false },
+  '/api/local/assistants': { assistants: [{ id: 'a1', name: 'Ajudante', system: 'Ajuda', model_id: 'local:qwen:4b', memory: true }] },
+  '/api/folders': { folders: [{ id: 'nas', name: 'NAS' }, { id: 'casa', name: 'Casa' }] },
+  '/api/chats': { chats: [{ id: 'c9', title: 'Conversa', updated_at: now, archived: false }] },
+  '/api/station/home': { ok: true, checked_at: now, entities: [{ entity_id: 'switch.q', name: 'Qidi Plus 4', state: 'off', controllable: true }, { entity_id: 'sensor.t', name: 'Temperatura', state: '21', unit: '°C', controllable: false }] },
+  '/api/station/nas': { checked_at: now, errors: {}, host: { memory_total: 12e9, memory_available: 6e9 }, storage: [{ mount: '/', total: 1e11, available: 1e10, used: 9e10 }], containers: [{ name: 'caddy', state: 'running', status: 'Up' }, { name: 'mau', state: 'running', status: 'Up (unhealthy)' }] },
+  '/api/media/queue': { queue: [], recent: [{ title: 'Filme', year: 2026, status_label: 'Disponível' }], errors: [], updated_at: now },
+};
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  try {
+    for (const mobile of [false, true]) {
+      const page = await (await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 } })).newPage();
+      page.setDefaultTimeout(5000);
+      const errors = []; let posts = [], down = false; page.on('pageerror', e => errors.push(e.stack));
+      await page.route('**/*', route => {
+        const u = new URL(route.request().url()), p = u.pathname;
+        if (p === '/station') return route.fulfill({ contentType: 'text/html', body: ui('station.html') });
+        if (p === '/ui/station.js') return route.fulfill({ contentType: 'text/javascript', body: ui('station.js') });
+        if (p === '/ui/station.css') return route.fulfill({ contentType: 'text/css', body: ui('station.css') });
+        if (route.request().method() === 'POST') {
+          posts.push([p, route.request().postDataJSON()]);
+          return route.fulfill({ json: p === '/api/chat/new' ? { chat: { id: 'novo' } } : p === '/api/schedules/run' ? { ok: true, result: 'Missão queued · chat-xyz' } : { ok: true } });
+        }
+        if (down) return route.fulfill({ status: 500, json: { error: 'Avaria de teste' } });
+        return DATA[p] ? route.fulfill({ json: DATA[p] }) : route.fulfill({ contentType: 'text/html', body: '<p>outra página</p>' });
+      });
+      const open = async () => { await page.goto('http://station.test/station'); await page.waitForFunction(() => document.querySelector('#active').textContent === '1'); };
+      const btn = (n, where = '#drawer') => page.locator(where).getByRole('button', { name: n, exact: true }).first();
+      const sent = async (route, check = () => true) => { for (let i = 0; i < 40 && !posts.some(p => p[0] === route); i++) await page.waitForTimeout(50); const hit = posts.find(p => p[0] === route); assert.ok(hit && check(hit[1]), route + ' ' + JSON.stringify(posts)); posts = []; };
+      const yes = () => page.locator('#askYes').click(), said = t => page.waitForFunction(x => !document.querySelector('#notice').hidden && document.querySelector('#noticeText').textContent.includes(x), t);
+      const dock = n => page.locator(`.dock [data-open=${n}]`).click(), shut = async () => { await page.locator('#close').click(); assert.ok(await page.locator('#drawer').isHidden()); };
+      await open();
+
+      // A missão a correr mostra a tarefa atual na sala, no cartão e no painel
+      await page.waitForFunction(() => document.querySelector('#labels [data-room=engineering] span').textContent === 'Corrigir o erro');
+      if (!mobile) { await page.locator('#missions .card').click(); assert.equal(await page.locator('#drawerTitle').innerText(), 'Engenharia'); }
+      else await page.locator('#labels [data-room=engineering]').click();
+      assert.match(await page.locator('#workers').innerText(), /Encontrei a causa[\s\S]*Ler o código[\s\S]*Corrigir o erro/); await shut();
+
+      // Todas as salas abrem, com título e explicação
+      for (const id of ['command', 'research', 'engineering', 'security', 'laboratory', 'archive', 'home', 'nas', 'media']) {
+        await page.locator(`#labels [data-room=${id}]`).click(); assert.ok((await page.locator('#roomAbout').innerText()).length > 20, id);
+        assert.equal(await page.locator('#drawerTitle').innerText(), await page.locator(`#labels [data-room=${id}] strong`).textContent()); await shut();
+      }
+      // «Ver tudo» repõe sempre a vista
+      const at = () => page.locator('#labels [data-room=command]').evaluate(e => e.style.transform); await page.waitForTimeout(2200); const home = await at();
+      await page.mouse.move(mobile ? 195 : 700, 420); await page.mouse.wheel(0, -600); await page.waitForTimeout(1200); assert.notEqual(await at(), home);
+      await page.locator('#all').click(); await page.waitForTimeout(2200); assert.equal(await at(), home);
+      if (!mobile) { await page.locator('#zoomIn').click(); await page.waitForTimeout(700); assert.notEqual(await at(), home); await page.locator('#zoomOut').click(); await page.locator('#all').click(); await page.waitForTimeout(1500); }
+
+      // Fila
+      await dock('queue');
+      await btn('Retomar').click(); await sent('/api/chat/queue/retry', b => b.task_id === 'q2'); await said('volta à fila');
+      await btn('Cancelar').click(); await page.locator('#askNo').click(); await page.waitForTimeout(150); assert.equal(posts.length, 0);
+      await btn('Cancelar').click(); await yes(); await sent('/api/chat/queue/cancel', b => b.task_id === 'q1');
+      await btn('Parar').click(); await yes(); await sent('/api/chat/stop', b => b.id === 'c3');
+      await btn('Pausar fila').click(); await sent('/api/queue/policy', b => b.paused === true); await said('pausa'); await shut();
+
+      // Rotinas
+      await dock('routines');
+      await btn('Ativar').click(); await yes(); await sent('/api/schedules/save', b => b.id === 's1' && b.execute_real && b.enabled); await said('Rotina ativa');
+      await btn('Correr agora').click(); await yes(); await sent('/api/schedules/run', b => b.id === 's1'); await said('enviada para a fila'); assert.ok(await page.locator('#noticeAction').isVisible());
+      await btn('Pausar').click(); await sent('/api/schedules/toggle', b => b.id === 's2' && !b.delete);
+      await btn('Apagar').click(); await yes(); await sent('/api/schedules/toggle', b => b.delete === true);
+      await btn('Editar').click(); assert.equal(await page.locator('#routineName').inputValue(), 'Legado'); await btn('Cancelar').click();
+      await btn('Criar rotina').click(); await page.fill('#routineName', 'Nova'); await page.fill('#routineText', 'Faz'); await page.check('#approveRoutine'); await btn('Guardar rotina').click(); await sent('/api/schedules/save', b => b.name === 'Nova' && !b.id); await shut();
+
+      // Chat local
+      await dock('crew');
+      await btn('Editar').click(); assert.equal(await page.locator('#profileModel').inputValue(), 'local:qwen:4b'); await btn('Guardar personagem').click(); await sent('/api/local/assistant/save', b => b.id === 'a1'); await said('guardada');
+      await btn('Apagar').click(); await yes(); await sent('/api/local/assistants/delete', b => b.kind === 'assistants' && b.id === 'a1'); await shut();
+
+      // Casa: só envia depois de confirmar, e com o estado esperado
+      await page.locator('#labels [data-room=home]').click(); await page.locator('#devices .switch button').click(); await yes(); await sent('/api/station/home/action', b => b.action === 'turn_on' && b.expected_state === 'off'); await said('aceite');
+      await page.check('#showSensors'); await page.getByText('Temperatura').waitFor(); await btn('Atualizar').click();
+      await btn('Nova missão').click(); assert.equal(await page.locator('#project').inputValue(), 'casa');
+
+      // Missão: vai para a fila e mostra o caminho para a conversa
+      await page.fill('#objective', 'Teste'); await btn('Enviar missão').click(); await sent('/api/chat/new'); for (let i = 0; i < 40 && !posts.length; i++) await page.waitForTimeout(50);
+      await said('Missão enviada'); assert.equal(await page.locator('#drawerTitle').innerText(), 'Fila de trabalho');
+      await page.keyboard.press('Escape'); assert.ok(await page.locator('#drawer').isHidden());
+
+      // Falha de ligação fica à vista
+      down = true; await page.waitForFunction(() => document.querySelector('#connection').dataset.bad === 'true', null, { timeout: 9000 }); await said('Avaria de teste');
+      down = false; await page.waitForFunction(() => document.querySelector('#connection').dataset.bad === 'false', null, { timeout: 9000 });
+
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'transborda');
+      await dock('queue'); await btn('Ver conversa').click(); await page.waitForURL('http://station.test/'); assert.match(await page.evaluate(() => sessionStorage.getItem('maestro_resume_state')), /c1/);
+      assert.deepEqual(errors, []); console.log(mobile ? 'telemóvel ok' : 'computador ok');
+    }
+  } finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exit(1); });

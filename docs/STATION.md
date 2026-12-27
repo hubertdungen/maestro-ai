@@ -2,11 +2,19 @@
 
 A estação é uma vista web opcional do Maestro, servida no mesmo processo Python e na porta 8109 do Pavilion-NAS. Não instala o runtime do StarNet, Node, Tauri ou um segundo orquestrador. O projecto StarNet serviu como referência de arquitectura e experiência (https://github.com/androoAGI/starnet); o código e a interface desta implementação são próprios.
 
+A licença MIT do StarNet cobre só o código: o nome, o logótipo, a arte e os sprites não estão licenciados. Toda a arte daqui é desenhada por `ui/station.js`; não copiar imagens do StarNet para este repositório.
+
+## Ecrã
+
+- A estação ocupa a janela toda. Arrastar move, roda ou pinça aproxima, tocar numa sala abre-a e «Ver tudo» repõe a vista. Em ecrãs estreitos as salas passam a duas colunas.
+- Há um só painel (`#drawer`), com cinco conteúdos: sala, nova missão, fila, rotinas e chat local.
+- Cada missão a correr mostra as suas tarefas, a última nota do agente e o tempo, lidos de `GET /api/chat/job` a cada seis segundos (no máximo três conversas).
+
 ## Contratos
 
 - `GET /api/station`: contrato versionado de leitura, com estado da fila e nós do DAG das missões reais. Não cria chamadas de inferência. O navegador consulta a cada quatro segundos enquanto visível.
 - Departamento é uma projecção do papel do nó (Scout, Analyst, Architect, Maker, Auditor, Scribe), não uma autorização adicional. As permissões e o motor são decididos pelo Maestro.
-- A animação/ícones representam apenas trabalho confirmado. Sem trabalho real, a sala fica vazia. Uma falha de ligação é apresentada como telemetria desactualizada.
+- A animação/ícones representam apenas trabalho confirmado. Quem trabalha está num posto com o ecrã ligado; o tripulante que passeia indica uma sala livre. Uma falha de ligação é apresentada como telemetria desactualizada.
 - A fila de missões é a TurnQueue já existente. Pausar admissões, retomar e cancelar usam as rotas do Maestro. Pedidos manuais recebem um request_id; a mesma tentativa é reutilizada se a resposta HTTP falhar enquanto a página está aberta.
 - Tripulação local: usa o catálogo existente de assistentes e memórias do NAS, sem replicar dados. Estes perfis são chatbots locais, sem ferramentas ou multi-agente.
 - Rotinas: novo campo `execute_real`. Um agendamento antigo de IA não passa a gastar quotas sem autorização explícita. A missão é submetida à fila regular, e o registo informa que está em fila em vez de declarar conclusão. A identidade do chat/pedido é determinística por rotina e ocorrência diária para impedir duplicação em reinícios. Executar manualmente cria uma nova ocorrência.
@@ -44,6 +52,7 @@ As credenciais ficam em `~/.config/maestro/services.json`, modo 0600, ou em vari
 python3 -m unittest discover -s tests -p test_station.py -v
 python3 -m unittest discover -s tests -q
 node --check ui/station.js
+NODE_PATH=/pasta/node_modules CHROME_PATH=/caminho/chrome node tests/test_station_browser.cjs  # todos os botões, com as APIs intercetadas
 ```
 
 Antes de activar em produção: confirmar em Chromium desktop e móvel; verificar autenticação, funcionamento de fila, retomada, rotinas, modo jogo e modelos locais num ambiente de teste com quotas controladas. Depois abrir `/station` no Maestro existente. Não activar agendamentos antigos sem rever os respectivos objectivos.
