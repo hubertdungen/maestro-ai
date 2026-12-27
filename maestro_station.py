@@ -5,6 +5,8 @@ import hashlib
 import time
 import uuid
 
+PROJECT_ROOM = {'casa': 'home', 'nas': 'nas', 'media': 'media'}
+
 ROLE_ROOM = {
     'scout': 'research', 'analysis': 'research', 'architecture': 'command',
     'implementation': 'engineering', 'review': 'security', 'synthesis': 'archive',
@@ -33,14 +35,14 @@ def snapshot(tasks, jobs, paused):
                 workers.append(dict(chat_id=_short(job.get('chat_id')), id=_short(n.get('id')),
                                     title=_short(n.get('title')), status=_short(n.get('status')),
                                     model=_short(n.get('actual_agent') or n.get('model_id') or n.get('engine')),
-                                    room=ROLE_ROOM.get(n.get('role'), 'command'),
+                                    room=PROJECT_ROOM.get(job.get('project'), ROLE_ROOM.get(n.get('role'), 'command')),
                                     step=_short(n.get('reason')), read_only=n.get('read_only') is True,
                                     depends_on=[_short(d) for d in n.get('depends_on', [])]))
         else:
             workers.append(dict(chat_id=_short(job.get('chat_id')), id=_short(job.get('task_id')),
                                 title=_short(job.get('agent_label')), status='running',
                                 model=_short(job.get('agent_label')),
-                                room='laboratory' if job.get('local') else 'command',
+                                room='laboratory' if job.get('local') else PROJECT_ROOM.get(job.get('project'), 'command'),
                                 step=_short(job.get('current_step'))))
     return dict(schema_version=1, queue=queue, workers=workers, paused=bool(paused), checked_at=time.time())
 
