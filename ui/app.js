@@ -134,7 +134,7 @@ window.maestroReplyPrompts = function(root) {
     var timer = null;
     if (ctrl) {
       opts.signal = ctrl.signal;
-      timer = setTimeout(function(){ try { ctrl.abort(); } catch (e) {} }, path.indexOf("/api/media/generate-") === 0 ? (String(body && body.source).indexOf("local") === 0 ? 460000 : 120000) : 20000);
+      timer = setTimeout(function(){ try { ctrl.abort(); } catch (e) {} }, path.indexOf("/api/media/generate-") === 0 ? 120000 : 20000);
     }
     return fetch(path, opts).then(function(r){
       if (!r.ok) return r.json().catch(function(){ return {}; }).then(function(d){
@@ -825,8 +825,20 @@ function esc(s) {
     btn.disabled = true; btn.textContent = "⏳ A gerar HD…";
     feedback.setAttribute("role", "status");
     var source = document.getElementById("genSource").value;
-    feedback.textContent = source === "local:zimage" ? "A gerar no PC fixo com o Z-Image… pode demorar alguns minutos." : source === "local" ? "A gerar no PC fixo… pode demorar mais de um minuto." : "A gerar a imagem… pode demorar até 40 segundos.";
-    api("/api/media/generate-image", { prompt: p, aspect: document.getElementById("genAspect").value, source: source }).then(function(d){
+    feedback.textContent = source.indexOf("local") === 0 ? "A preparar o PC fixo…" : "A gerar a imagem… pode demorar até 40 segundos.";
+    /* No PC fixo corre em fundo: acordar o PC e arrancar o ComfyUI pode demorar minutos. */
+    var misses = 0;
+    function follow(d){
+      if (!d.job) return d;
+      return new Promise(function(r){ setTimeout(r, 2000); }).then(function(){ return api("/api/local/image?id=" + encodeURIComponent(d.job)); }).then(function(j){
+        misses = 0;
+        if (j.state === "done") return j.result;
+        if (j.state === "failed") return { error: j.error };
+        feedback.textContent = j.step;
+        return follow(d);
+      }, function(e){ if (++misses > 5) throw e; return follow(d); });
+    }
+    api("/api/media/generate-image", { prompt: p, aspect: document.getElementById("genAspect").value, source: source }).then(follow).then(function(d){
       if (d.error) throw new Error(d.error);
       state.galFilter = "all"; state.galSearch = ""; state.galPage = 1;
       loadGallery();
@@ -1729,6 +1741,15 @@ function esc(s) {
       }
     }
     turn.appendChild(foot);
+    // O Auto usou o PC fixo e ele falhou: só segue para a cloud se o utilizador carregar aqui.
+    if (m.cloud_retry && _cm[_cm.length - 1] === m && !(state.currentChat || {}).archived) {
+      var asked = _cm.find(function(x){ return x.role === "user" && x.turn_id === m.turn_id; });
+      var cloud = document.createElement("button");
+      cloud.type = "button"; cloud.className = "apply-implementation";
+      cloud.textContent = ui("☁ Repetir na cloud", "Retry in the cloud");
+      cloud.onclick = function(){ if (!asked) return; cloud.disabled = true; dispatchChatTurn(asked.text, [], state.currentChat.project || "nas", "auto", false, [], true); };
+      turn.appendChild(cloud);
+    }
     // O Maestro desistiu depois das autocorreções: retomar o mesmo plano, só as tarefas por acabar.
     if (m.retry_task && !superseded(m) && !(state.currentChat || {}).archived) {
       var resume = document.createElement('button');
@@ -5207,7 +5228,7 @@ function esc(s) {
     }
   });
 
-  function dispatchChatTurn(rawTxt, imgs, proj, eng, isSteer, docs) {
+  function dispatchChatTurn(rawTxt, imgs, proj, eng, isSteer, docs, noLocal) {
     if (state.currentChat && state.currentChat.archived) {
       alert(ui("Recupera a conversa do arquivo para continuar.", "Restore the conversation from the archive to continue.")); return;
     }
@@ -5236,6 +5257,7 @@ function esc(s) {
           images: imgs,
           docs: docs,
           steer: Boolean(isSteer),
+          no_local: Boolean(noLocal),
           async: true,
           request_id: requestId
         });
@@ -6719,6 +6741,7 @@ function esc(s) {
     if(key==='Engine') {
       var select=document.getElementById('selEngine');
       Array.prototype.forEach.call(select.options,function(o){
+        if(o.hidden)return;
         panel.appendChild(composerChoice(o.textContent.replace(/^[^\p{L}\p{N}]+/u,''), o.value==='auto'?ui('O Maestro escolhe conforme contexto e quotas','Maestro chooses by context and quotas'):'',o.value===select.value,function(){select.value=o.value;select.dispatchEvent(new Event('change',{bubbles:true}));syncComposerControls();closeComposerPanels(true);}));
       });
       var more=document.createElement('button');more.type='button';more.className='composer-panel-action';more.textContent=ui('Modelo e esforço…','Model and effort…');

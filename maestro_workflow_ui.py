@@ -109,6 +109,7 @@ JS = r"""
     var fv=host.contains(document.activeElement)?document.activeElement.value:null;
     host.replaceChildren();
     Array.prototype.forEach.call(sel.options,function(o){
+      if(o.hidden)return;
       var b=document.createElement('button');b.type='button';b.className='wf-pill';b.value=o.value;b.textContent=o.textContent;b.disabled=o.disabled;
       b.setAttribute('aria-pressed',String(o.value===sel.value));
       b.onclick=function(){onPick(o.value);};host.appendChild(b);
@@ -139,22 +140,37 @@ JS = r"""
     workflowModels.filter(function(m){return key!=='auto' && wfFamily(m.engine)===wfFamily(key);}).forEach(function(m){
       var o=document.createElement('option');o.value=m.id;o.disabled=!m.available;o.textContent=(m.label || m.model || m.id)+(m.available?'':ui(' — indisponível / não confirmado',' — unavailable / unverified'));model.appendChild(o);
     });
-    model.disabled=key==='auto';wfLocalStatus(key==='local');
+    model.disabled=key==='auto';wfLocalStatus();
     if (Array.prototype.some.call(model.options,function(o){return o.value===pref.model_id && !o.disabled;})) model.value=pref.model_id;
     wfFillEfforts();
     var list=document.getElementById('wfModelInventory');
     if (list) list.innerHTML=workflowModels.map(function(m){return '<li data-available="'+(!!m.available)+'"><strong>'+wfText(m.label || m.model || m.id)+'</strong> · '+wfText(m.engine)+'<br>'+wfText(m.available?ui('Configurável neste NAS','Configurable on this NAS'):ui('Indisponível / acesso por confirmar','Unavailable / access unverified'))+(m.note || m.availability_note ? ' · '+wfText(m.note || m.availability_note):'')+(m.efforts && m.efforts.length ? '<br>'+ui('Esforço: ','Effort: ')+wfText(m.efforts.join(', ')):'')+'</li>';}).join('');
   }
-  function wfLocalStatus(show, next) {
-    var box=document.getElementById('wfLocalBox'); if(!box)return; box.hidden=!show; if(!show)return;
-    (next===undefined?api('/api/local/status'):api('/api/local/game',{on:next})).then(function(s){
+  var wfLocalSeen='', wfWakeUntil=0;
+  // Sem ligação ao PC fixo, o motor local desaparece das listas (menos na conversa que já o usa).
+  function wfApplyLocal(s){
+    ['selEngine','wfEngineSelect'].forEach(function(id){var sel=document.getElementById(id),o=sel&&sel.querySelector('option[value=local]');if(o)o.hidden=o.disabled=s.state==='offline'&&sel.value!=='local';});
+    if(wfLocalSeen!==s.state){wfLocalSeen=s.state;api('/api/models').then(function(r){workflowModels=Array.isArray(r.models)?r.models:[];wfRefreshModelControls();}).catch(function(){});}
+    if(s.state!=='offline')wfWakeUntil=0;
+    if(wfWakeUntil>Date.now())setTimeout(wfLocalPoll,4000);
+  }
+  function wfLocalPoll(){return api('/api/local/status').then(function(s){wfApplyLocal(s);if(document.getElementById('wfLocalBox'))wfLocalPaint(s);}).catch(function(){});}
+  function wfLocalStatus(path, body) {
+    if(!document.getElementById('wfLocalBox'))return;
+    (path?api(path,body):api('/api/local/status')).then(function(s){wfApplyLocal(s);wfLocalPaint(s,path);}).catch(function(){document.getElementById('wfLocalState').textContent=ui('Não foi possível ler o estado do PC fixo.','Could not read the PC status.');var g=document.getElementById('wfGameMode');if(g)g.disabled=false;});
+  }
+  function wfLocalPaint(s, path) {
+    var key=wfEngine(),box=document.getElementById('wfLocalBox'),off=s.state==='offline';box.hidden=key!=='local'&&key!=='auto';
+    var row=document.getElementById('wfAutoRow'),auto=document.getElementById('wfLocalAuto'),w=document.getElementById('wfWake');
+    row.hidden=key!=='auto';auto.checked=!!s.auto;auto.onchange=function(){wfLocalStatus('/api/local/auto',{on:auto.checked});};
+    w.hidden=!off||!s.can_wake;w.disabled=!!s.waking;w.textContent=s.waking?ui('A acordar o PC…','Waking the PC…'):ui('Acordar PC fixo','Wake desktop PC');
+    w.onclick=function(){wfWakeUntil=Date.now()+90000;wfLocalStatus('/api/local/wake',{});};
       var names={available:ui('Disponível','Available'),unavailable:ui('Ligado · indisponível','Online · unavailable'),offline:ui('Sem ligação','No connection')};
       var seen=s.last_contact?ui('Último contacto: ','Last contact: ')+new Date(s.last_contact*1000).toLocaleTimeString():'';
-      document.getElementById('wfLocalState').textContent=[names[s.state]||s.state,s.reason,s.busy?ui('A trabalhar agora','Working now'):'',s.images?'':ui('Imagens: abre o Comfy Desktop no PC','Images: open Comfy Desktop on the PC'),seen].filter(Boolean).join(' · ');
+      document.getElementById('wfLocalState').textContent=[names[s.state]||s.state,s.reason,s.busy?ui('A trabalhar agora','Working now'):'',off||s.images?'':ui('Imagens: abre o Comfy Desktop no PC','Images: open Comfy Desktop on the PC'),seen].filter(Boolean).join(' · ');
       var g=document.getElementById('wfGameMode');g.setAttribute('aria-pressed',String(!!s.game_mode));
-      g.onclick=function(){g.disabled=true;wfLocalStatus(true,!s.game_mode);};g.disabled=false;
-      if(next!==undefined)api('/api/models').then(function(r){workflowModels=Array.isArray(r.models)?r.models:[];wfRefreshModelControls();}).catch(function(){});
-    }).catch(function(){document.getElementById('wfLocalState').textContent=ui('Não foi possível ler o estado do PC fixo.','Could not read the PC status.');var g=document.getElementById('wfGameMode');if(g)g.disabled=false;});
+      g.onclick=function(){g.disabled=true;wfLocalStatus('/api/local/game',{on:!s.game_mode});};g.disabled=false;
+      if(path==='/api/local/game')api('/api/models').then(function(r){workflowModels=Array.isArray(r.models)?r.models:[];wfRefreshModelControls();}).catch(function(){});
   }
   function wfModelDialogMarkup() {
     return '<div class="wf-dialog-head"><h2 id="wfModelTitle">'+ui('Modelos e esforço','Models and effort')+'</h2><button type="button" id="wfModelClose" aria-label="'+ui('Fechar','Close')+'">×</button></div>'+
@@ -162,7 +178,7 @@ JS = r"""
       '<div class="wf-model-row"><label id="wfEngineLbl">'+ui('Motor','Engine')+'</label><div class="wf-chips" id="wfEngineChips" role="group" aria-labelledby="wfEngineLbl"></div><select id="wfEngineSelect" hidden></select></div>'+
       '<div class="wf-model-row"><label id="wfModelLbl">'+ui('Modelo','Model')+'</label><div class="wf-chips" id="wfModelChips" role="group" aria-labelledby="wfModelLbl"></div><select id="wfModelSelect" hidden></select></div>'+
       '<div class="wf-model-row"><label for="wfEffortRange">'+ui('Esforço de raciocínio','Reasoning effort')+' <b class="wf-effort-val" id="wfEffortVal"></b></label><input type="range" id="wfEffortRange" min="0" max="0" step="1"><div class="wf-ticks" id="wfEffortTicks"></div><select id="wfEffortSelect" hidden></select></div>'+
-      '<p class="wf-model-status" id="wfModelStatus" role="status"></p><div id="wfLocalBox" hidden><p class="wf-model-status" id="wfLocalState" role="status"></p><button type="button" class="wf-pill" id="wfGameMode" aria-pressed="false">🎮 '+ui('Modo Jogo','Game mode')+'</button></div><details><summary>'+ui('Ver catálogo e disponibilidade','View catalog and availability')+'</summary><ul id="wfModelInventory" class="wf-model-list"></ul></details>';
+      '<p class="wf-model-status" id="wfModelStatus" role="status"></p><div id="wfLocalBox" hidden><div id="wfAutoRow" hidden><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="wfLocalAuto"> '+ui('Permitir modelos locais no Auto','Allow local models in Auto')+'</label><p class="wf-model-status">'+ui('Em tarefas simples de texto, com o PC fixo livre. Se o PC falhar a meio, o Maestro avisa e só repete na cloud se carregares no botão.','For simple text tasks while the desktop PC is free. If it fails midway, Maestro tells you and only retries in the cloud if you press the button.')+'</p></div><p class="wf-model-status" id="wfLocalState" role="status"></p><button type="button" class="wf-pill" id="wfWake" hidden></button> <button type="button" class="wf-pill" id="wfGameMode" aria-pressed="false">🎮 '+ui('Modo Jogo','Game mode')+'</button></div><details><summary>'+ui('Ver catálogo e disponibilidade','View catalog and availability')+'</summary><ul id="wfModelInventory" class="wf-model-list"></ul></details>';
   }
   function initWorkflowControls() {
     var mainEngine=document.getElementById('selEngine'), menu=document.getElementById('composerMenu');
@@ -187,6 +203,7 @@ JS = r"""
     dialog.addEventListener('close',function(){var trigger=document.getElementById('btnComposerMore');if(trigger)trigger.focus();});
     dialog.addEventListener('click',function(e){if(e.target===dialog){var r=dialog.getBoundingClientRect();if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)dialog.close();}});
     mainEngine.addEventListener('change',wfRefreshModelControls);
+    wfLocalPoll();setInterval(function(){if(!document.hidden)wfLocalPoll();},60000);
     api('/api/models').then(function(response){workflowModels=Array.isArray(response.models)?response.models:[];wfRefreshModelControls();}).catch(function(){workflowModels=[];var note=document.getElementById('wfModelStatus');if(note)note.textContent=ui('Catálogo indisponível. Mantém-se a seleção predefinida do motor.','Catalog unavailable. The engine default remains selected.');});
   }
   var botData={assistants:[],memories:[]};
