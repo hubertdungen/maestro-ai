@@ -48,8 +48,8 @@ async function steer(w) { // orientar: a um agente do plano, ou à missão intei
   else { const { chat } = await api('/api/chat/job?id=' + encodeURIComponent(w.chat_id)); await api('/api/chat/send', { id: w.chat_id, project: chat.execution_project || chat.project, engine: chat.engine || 'auto', text, images: [], docs: [], request_id: key, steer: true, async: true }); notice('Orientação enviada. A missão continua com ela.'); }
   await refresh();
 }
-async function api(path, body) {
-  const opts = { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(20000) };
+async function api(path, body, wait = 20000) {
+  const opts = { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(wait) };
   if (body !== undefined) Object.assign(opts, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Maestro-Action': '1' }, body: JSON.stringify(body) });
   const r = await fetch(path, opts); let d;
   try { d = await r.json(); } catch { throw Error('O NAS respondeu com um erro (HTTP ' + r.status + ').'); }
@@ -600,6 +600,34 @@ function openRoom(id) {
   if (show) { $('inventoryTitle').textContent = { home: 'Aparelhos', nas: 'Servidor', media: 'Downloads' }[id]; $('homeFilters').hidden = id !== 'home'; $('deviceFilter').value = ''; $('devices').replaceChildren(); $('inventoryStatus').textContent = 'A consultar…'; if (inventory[id]) renderInventory(); loadInventory(id); }
   if (id === 'command') loadChats(); if (id === 'laboratory') loadLocal();
 }
+// ── Anexos da nova missão: escolher, colar ou arrastar ──
+let attached = [];
+const dataUrl = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(Error('Não consegui ler o ficheiro.')); r.readAsDataURL(blob); });
+async function readable(file) { // o Maestro guarda PNG, JPEG e WebP; o resto, e as fotos muito grandes, passa a JPEG
+  if (/^image\/(png|jpeg|webp)$/.test(file.type) && file.size < 5e6) return dataUrl(file);
+  let bmp; try { bmp = await createImageBitmap(file); } catch { throw Error('O browser não consegue abrir «' + file.name + '». Usa PNG, JPEG ou WebP.'); }
+  const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height)), c = canvasOf(Math.round(bmp.width * k), Math.round(bmp.height * k)), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .9);
+}
+async function attach(files) {
+  for (const file of files) {
+    if (attached.length >= 10) { notice('São no máximo 10 anexos por missão.', { bad: true }); break; }
+    const image = /^image\//.test(file.type) || /\.hei[cf]$/i.test(file.name), a = { name: file.name || 'imagem', image, preview: image ? URL.createObjectURL(file) : '', path: '' }; attached.push(a); drawAttached();
+    a.done = (async () => { try {
+      if (image) a.path = (await api('/api/upload', { name: a.name, data_url: await readable(file) }, 120000)).path;
+      else { const text = await file.text(); if (file.size > 2e6 || text.includes('\0')) throw Error('«' + a.name + '» não é um ficheiro de texto até 2 MB.'); Object.assign(a, await api('/api/paste-file', { name: a.name, text }, 120000), { name: a.name }); }
+    } catch (e) { detach(a); fail(e); } drawAttached(); })();
+  }
+}
+function detach(a) { attached = attached.filter(x => x !== a); if (a.preview) URL.revokeObjectURL(a.preview); drawAttached(); }
+function drawAttached() {
+  $('attached').replaceChildren(...attached.map(a => { const e = node('div', a.image ? null : a.name, 'file'), x = node('button', '✕'); e.dataset.busy = String(!a.path); e.title = a.name; if (a.image) { const i = node('img'); i.src = a.preview; i.alt = a.name; e.append(i); } x.type = 'button'; x.setAttribute('aria-label', 'Tirar ' + a.name); x.onclick = () => detach(a); e.append(x); return e; }));
+}
+$('attach').onclick = () => $('files').click(); $('files').onchange = () => { attach([...$('files').files]); $('files').value = ''; };
+addEventListener('paste', e => { const files = [...((e.clipboardData || {}).files || [])]; if (panel !== 'mission' || !files.length) return; e.preventDefault(); attach(files); });
+addEventListener('dragover', e => { if (![...e.dataTransfer.types].includes('Files')) return; e.preventDefault(); $('mission').classList.toggle('drop', panel === 'mission'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('mission').classList.remove('drop'); });
+addEventListener('drop', e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); $('mission').classList.remove('drop'); if (panel !== 'mission') newMission(); attach([...e.dataTransfer.files]); });
+
 function newMission(project) { if (project && [...$('project').options].some(o => o.value === project)) $('project').value = project; openPanel('mission', { focus: false }); $('objective').focus(); }
 $('close').onclick = closePanel;
 addEventListener('keydown', e => { if (e.key === 'Escape' && panel && !$('ask').open) closePanel(); });
@@ -703,33 +731,41 @@ async function loadProfiles() {
 function editProfile(a) { $('profile').reset(); $('profileFormTitle').textContent = a ? 'Editar ' + a.name : 'Nova personagem'; $('profileId').value = a ? a.id : ''; if (a) { $('profileName').value = a.name; $('profileSystem').value = a.system; $('profileExamples').value = a.examples || ''; $('profileMemory').checked = !!a.memory; } setModel(a ? a.model_id : ''); showForm($('profile'), $('newProfile'), true); }
 $('newProfile').onclick = () => editProfile(null); $('clearProfile').onclick = () => showForm($('profile'), $('newProfile'), false);
 
+const DAYS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'], LONG = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'];
+DAYS.forEach((d, i) => { const l = node('label'), c = node('input'); c.type = 'checkbox'; c.value = i; c.checked = true; c.setAttribute('aria-label', LONG[i]); l.append(c, node('span', d)); $('routineDays').append(l); });
+const dayBoxes = () => [...$('routineDays').querySelectorAll('input')];
+function when(s) { const d = (s.days || []).join(''), names = (s.days || []).map(i => LONG[i]); return (!d ? 'todos os dias' : d === '01234' ? 'nos dias úteis' : d === '56' ? 'ao fim de semana' : names.length === 1 ? (s.days[0] > 4 ? 'ao ' : 'à ') + names[0] : 'à ' + names.slice(0, -1).join(', ') + ' e ' + names.at(-1)).replace(/^à (?=sábado|domingo)/, 'ao ') + ' às ' + s.time_hhmm; }
 async function loadRoutines() {
   try { schedules = (await api('/api/schedules')).schedules || []; } catch (e) { return fail(e); }
   delete drawn.routines; fill('routines', schedules, s => {
     const mission = s.kind === 'maestro_prompt', known = mission || ['ha_toggle', 'docker_restart'].includes(s.kind), armed = known && s.enabled && (!mission || s.execute_real);
     const chat = s.execute_real && (/chat-[\w-]+/.exec(s.last_result || '') || [])[0];
-    const e = item(s.name, [s.target, !known ? 'Rotina antiga, de um tipo que já não corre. Podes apagá-la.' : armed ? 'Corre todos os dias às ' + s.time_hhmm + '.' : mission && !s.execute_real ? 'Por ativar: ainda não corre sozinha.' : 'Em pausa.', known && (s.execute_real || !mission) && s.last_run ? 'Última vez: ' + s.last_run : '']), row = actions();
-    if (mission && !s.execute_real) row.append(button('Ativar', async () => { if (await ask('Correr «' + s.name + '» todos os dias às ' + s.time_hhmm + '? Pode usar modelos externos, dentro das quotas.', 'Ativar rotina')) { await api('/api/schedules/save', { ...s, execute_real: true, enabled: true, last_run: null, last_result: 'Agendado' }); notice('Rotina ativa, todos os dias às ' + s.time_hhmm + '.'); await loadRoutines(); } }, 'primary'));
+    const e = item(s.name, [s.target, !known ? 'Rotina antiga, de um tipo que já não corre. Podes apagá-la.' : armed ? 'Corre ' + when(s) + '.' : mission && !s.execute_real ? 'Por ativar: ainda não corre sozinha.' : 'Em pausa.', known && (s.execute_real || !mission) && s.last_run ? 'Última vez: ' + s.last_run : '']), row = actions();
+    if (mission && !s.execute_real) row.append(button('Ativar', async () => { if (await ask('Correr «' + s.name + '» ' + when(s) + '? Pode usar modelos externos, dentro das quotas.', 'Ativar rotina')) { await api('/api/schedules/save', { ...s, execute_real: true, enabled: true, last_run: null, last_result: 'Agendado' }); notice('Rotina ativa, ' + when(s) + '.'); await loadRoutines(); } }, 'primary'));
     else if (known) row.append(button(s.enabled ? 'Pausar' : 'Retomar', async () => { await api('/api/schedules/toggle', { id: s.id }); notice(s.enabled ? 'Rotina em pausa.' : 'Rotina retomada.'); await loadRoutines(); }));
     if (known) row.append(button('Correr agora', async () => { if (!await ask('Correr «' + s.name + '» agora?', 'Correr agora')) return; const d = await api('/api/schedules/run', { id: s.id }), id = (/chat-[\w-]+/.exec(d.result || '') || [])[0]; notice(mission ? 'Rotina enviada para a fila.' : d.result, id ? { label: 'Ver conversa', run: () => openChat(id) } : {}); await Promise.all([loadRoutines(), refresh()]); }));
     if (chat) row.append(button('Ver última conversa', () => openChat(chat))); if (mission) row.append(button('Editar', () => editRoutine(s)));
     row.append(button('Apagar', async () => { if (await ask('Apagar a rotina «' + s.name + '»? Não dá para recuperar.', 'Apagar rotina')) { await api('/api/schedules/toggle', { id: s.id, delete: true }); notice('Rotina apagada.'); await loadRoutines(); } })); e.append(row); return e;
   }, 'Ainda não há rotinas.');
 }
-function editRoutine(s) { $('routine').reset(); $('routineFormTitle').textContent = s ? 'Editar rotina' : 'Nova rotina'; $('routineId').value = s ? s.id : ''; if (s) { $('routineName').value = s.name; $('routineTime').value = s.time_hhmm; $('routineText').value = s.target; $('approveRoutine').checked = !!s.execute_real; } showForm($('routine'), $('newRoutine'), true); }
+function editRoutine(s) { $('routine').reset(); $('routineFormTitle').textContent = s ? 'Editar rotina' : 'Nova rotina'; $('routineId').value = s ? s.id : ''; for (const c of dayBoxes()) c.checked = !s || !(s.days || []).length || s.days.includes(+c.value); if (s) { $('routineName').value = s.name; $('routineTime').value = s.time_hhmm; $('routineText').value = s.target; $('approveRoutine').checked = !!s.execute_real; } showForm($('routine'), $('newRoutine'), true); }
 $('newRoutine').onclick = () => editRoutine(null); $('cancelRoutine').onclick = () => showForm($('routine'), $('newRoutine'), false);
 
 function submit(form, fn) { form.onsubmit = async e => { e.preventDefault(); const b = form.querySelector('button.primary'); if (b.disabled) return; b.disabled = true; try { await fn(); } catch (err) { fail(err); } finally { b.disabled = false; } }; }
 submit($('mission'), async () => {
   const goal = $('objective').value.trim(), project = $('project').value; if (!goal) return notice('Escreve primeiro o objetivo.', { bad: true });
+  const chosen = attached.length; await Promise.all(attached.map(a => a.done)); // espera pelos ficheiros que ainda estão a subir
+  if (attached.length < chosen) return; // um anexo falhou: o aviso já o diz, e a missão não segue incompleta
+  const images = attached.filter(a => a.image).map(a => a.path), docs = attached.filter(a => !a.image).map(({ path, name, chars }) => ({ path, name, chars })), files = JSON.stringify([images, docs]);
   // A mesma tentativa reutiliza conversa e chave, para um reenvio após falha não duplicar a missão
-  if (!submission || submission.goal !== goal || submission.project !== project) { const c = (await api('/api/chat/new', { project, engine: 'auto' })).chat; submission = { id: c.id, project, goal, key: Date.now() + '-' + Math.random() }; }
-  const id = submission.id; await api('/api/chat/send', { id, project, engine: 'auto', text: goal, images: [], docs: [], request_id: submission.key });
-  submission = null; $('objective').value = ''; notice(snapshot && snapshot.paused ? 'Missão guardada. A fila está em pausa.' : 'Missão enviada.', { label: 'Ver conversa', run: () => openChat(id) }); openPanel('queue'); await refresh();
+  if (!submission || submission.goal !== goal || submission.project !== project || submission.files !== files) { const c = (await api('/api/chat/new', { project, engine: 'auto' })).chat; submission = { id: c.id, project, goal, files, key: Date.now() + '-' + Math.random() }; }
+  const id = submission.id; await api('/api/chat/send', { id, project, engine: 'auto', text: goal, images, docs, request_id: submission.key });
+  submission = null; $('objective').value = ''; [...attached].forEach(detach); notice(snapshot && snapshot.paused ? 'Missão guardada. A fila está em pausa.' : 'Missão enviada.', { label: 'Ver conversa', run: () => openChat(id) }); openPanel('queue'); await refresh();
 });
 submit($('profile'), async () => { await api('/api/local/assistant/save', { id: $('profileId').value, name: $('profileName').value, system: $('profileSystem').value, examples: $('profileExamples').value, model_id: $('profileModel').value, memory: $('profileMemory').checked }); notice('Personagem guardada.'); showForm($('profile'), $('newProfile'), false); await loadProfiles(); });
 submit($('routine'), async () => {
-  const id = $('routineId').value, old = schedules.find(s => s.id === id) || {}; await api('/api/schedules/save', { ...old, name: $('routineName').value, time_hhmm: $('routineTime').value, target: $('routineText').value, kind: 'maestro_prompt', execute_real: true, enabled: old.execute_real ? old.enabled : true, ...(old.execute_real ? {} : { last_run: null, last_result: 'Agendado' }) });
+  const days = dayBoxes().filter(c => c.checked).map(c => +c.value); if (!days.length) return notice('Escolhe pelo menos um dia.', { bad: true });
+  const id = $('routineId').value, old = schedules.find(s => s.id === id) || {}; await api('/api/schedules/save', { ...old, name: $('routineName').value, time_hhmm: $('routineTime').value, days: days.length === 7 ? [] : days, target: $('routineText').value, kind: 'maestro_prompt', execute_real: true, enabled: old.execute_real ? old.enabled : true, ...(old.execute_real ? {} : { last_run: null, last_result: 'Agendado' }) });
   notice('Rotina guardada.'); showForm($('routine'), $('newRoutine'), false); await loadRoutines();
 });
 

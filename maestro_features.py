@@ -719,8 +719,13 @@ def save_schedule(sched: dict) -> list[dict]:
             raise ValueError("Rotina inválida: indica uma hora HH:MM.")
         if not str(sched.get("target") or "").strip() or len(str(sched.get("target") or "")) > 12000:
             raise ValueError("Indica um objetivo até 12000 caracteres.")
+    days = sched["days"] if "days" in sched else next((i.get("days") for i in items if i["id"] == sid), None)
+    days = sorted(set(days or []))
+    if any(type(d) is not int or not 0 <= d <= 6 for d in days):
+        raise ValueError("Dias da semana inválidos.")
     entry = {
         "id": sid,
+        "days": [] if len(days) == 7 else days,
         "name": str(sched.get("name") or "Nova Automação")[:70],
         "time_hhmm": str(sched.get("time_hhmm") or "09:00")[:5],
         "kind": str(sched.get("kind") or "maestro_prompt"),  # maestro_prompt | ha_toggle | docker_restart
@@ -791,6 +796,12 @@ def run_schedule_now(sid: str, occurrence=None) -> dict:
     return {"ok": True, "schedules": items, "result": result_msg}
 
 
+def schedule_due(sched: dict, now: dt.datetime) -> bool:
+    """Ligado, à hora marcada e num dos dias escolhidos (0 = segunda). Sem dias, corre todos os dias."""
+    days = sched.get("days") or []
+    return bool(sched.get("enabled")) and sched.get("time_hhmm") == now.strftime("%H:%M") and (not days or now.weekday() in days)
+
+
 def start_scheduler_daemon() -> None:
     """Thread ligeira em background que verifica de minuto a minuto se há agendamentos para disparar."""
     last_triggered_minute = ""
@@ -800,11 +811,10 @@ def start_scheduler_daemon() -> None:
         while True:
             try:
                 now = dt.datetime.now()
-                now_hm = now.strftime("%H:%M")
                 occurrence = now.strftime("%Y-%m-%dT%H:%M")
                 if occurrence != last_triggered_minute:
                     for s in get_schedules():
-                        if s.get("enabled") and s.get("time_hhmm") == now_hm:
+                        if schedule_due(s, now):
                             if s.get("kind") == "maestro_prompt" and not s.get("execute_real"):
                                 continue  # Existing classification-only schedules need explicit opt-in.
                             run_schedule_now(s["id"], occurrence if s.get("kind") == "maestro_prompt" else None)

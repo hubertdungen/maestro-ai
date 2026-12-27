@@ -39,7 +39,7 @@ const DATA = {
         if (p === '/ui/station.css') return route.fulfill({ contentType: 'text/css', body: ui('station.css') });
         if (route.request().method() === 'POST') {
           posts.push([p, route.request().postDataJSON()]);
-          return route.fulfill({ json: p === '/api/chat/new' ? { chat: { id: 'novo' } } : p === '/api/schedules/run' ? { ok: true, result: 'Missão queued · chat-xyz' } : { ok: true } });
+          return route.fulfill({ json: p === '/api/chat/new' ? { chat: { id: 'novo' } } : p === '/api/upload' ? { path: '/pastes/foto.png' } : p === '/api/paste-file' ? { path: '/docs/notas.md', chars: 4 } : p === '/api/schedules/run' ? { ok: true, result: 'Missão queued · chat-xyz' } : { ok: true } });
         }
         if (down) return route.fulfill({ status: 500, json: { error: 'Avaria de teste' } });
         return DATA[p] ? route.fulfill({ json: DATA[p] }) : route.fulfill({ contentType: 'text/html', body: '<p>outra página</p>' });
@@ -102,7 +102,7 @@ const DATA = {
       await btn('Pausar').click(); await sent('/api/schedules/toggle', b => b.id === 's2' && !b.delete);
       await btn('Apagar').click(); await yes(); await sent('/api/schedules/toggle', b => b.delete === true);
       await btn('Editar').click(); assert.equal(await page.locator('#routineName').inputValue(), 'Legado'); await btn('Cancelar').click();
-      await btn('Criar rotina').click(); await page.fill('#routineName', 'Nova'); await page.fill('#routineText', 'Faz'); await page.check('#approveRoutine'); await btn('Guardar rotina').click(); await sent('/api/schedules/save', b => b.name === 'Nova' && !b.id); await shut();
+      await btn('Criar rotina').click(); await page.fill('#routineName', 'Nova'); await page.fill('#routineText', 'Faz'); for (const d of ['ter', 'qui', 'sáb', 'dom']) await page.locator('#routineDays').getByText(d).click(); await page.check('#approveRoutine'); await btn('Guardar rotina').click(); await sent('/api/schedules/save', b => b.name === 'Nova' && !b.id && b.days.join() === '0,2,4'); await shut();
 
       // Chat local
       await dock('crew');
@@ -119,7 +119,13 @@ const DATA = {
       await btn('Registos').click(); await sent('/api/container/action', b => b.action === 'logs'); await btn('Nova missão').click();
 
       // Missão: vai para a fila e mostra o caminho para a conversa
-      await page.fill('#objective', 'Teste'); await btn('Enviar missão').click(); await sent('/api/chat/new'); for (let i = 0; i < 40 && !posts.length; i++) await page.waitForTimeout(50);
+      await page.fill('#objective', 'Teste');
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+      await page.setInputFiles('#files', [{ name: 'foto.png', mimeType: 'image/png', buffer: png }, { name: 'a.gif', mimeType: 'image/gif', buffer: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64') }, { name: 'notas.md', mimeType: 'text/markdown', buffer: Buffer.from('olá') }]);
+      await page.waitForFunction(() => document.querySelectorAll('.file[data-busy=false]').length === 3); assert.deepEqual(posts.filter(p => p[0] === '/api/upload').map(p => p[1].data_url.slice(0, 15)).sort(), ['data:image/jpeg', 'data:image/png;']);
+      await page.getByRole('button', { name: 'Tirar a.gif' }).click(); posts = [];
+      await page.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'colada.png', { type: 'image/png' })); dispatchEvent(new ClipboardEvent('paste', { clipboardData: d })); }); await sent('/api/upload');
+      await btn('Enviar missão').click(); await sent('/api/chat/send', b => posts.some(p => p[0] === '/api/chat/new') && b.images.length === 2 && b.docs[0].path === '/docs/notas.md');
       await said('Missão enviada'); assert.equal(await page.locator('#drawerTitle').innerText(), 'Fila de trabalho');
       await page.keyboard.press('Escape'); assert.ok(await page.locator('#drawer').isHidden());
 

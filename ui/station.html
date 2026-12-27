@@ -45,7 +45,9 @@
 
   <section data-panel="mission" hidden>
     <p class="muted">Escreve o que queres feito. O Maestro escolhe os motores, respeita as quotas e cria uma conversa para acompanhares.</p>
-    <form id="mission"><label>Projeto<select id="project" required><option value="nas">Pavilion-NAS</option></select></label><label>Objetivo<textarea id="objective" required maxlength="12000" rows="7" placeholder="Ex.: verifica porque é que o Bazarr não encontra legendas e corrige"></textarea></label><button class="primary">Enviar missão</button></form>
+    <form id="mission"><label>Projeto<select id="project" required><option value="nas">Pavilion-NAS</option></select></label><label>Objetivo<textarea id="objective" required maxlength="12000" rows="7" placeholder="Ex.: verifica porque é que o Bazarr não encontra legendas e corrige"></textarea></label>
+      <div><input id="files" type="file" multiple accept="image/*,.txt,.md,.csv,.json,.log,.xml,.yml,.yaml,.ini,.py,.js,.html,.css" hidden><button type="button" id="attach">Juntar imagens ou ficheiros</button><p class="muted hint">Também podes colar ou arrastar para aqui.</p><div id="attached" class="attached"></div></div>
+      <button class="primary">Enviar missão</button></form>
   </section>
 
   <section data-panel="talk" hidden>
@@ -60,10 +62,10 @@
   </section>
 
   <section data-panel="routines" hidden>
-    <p class="muted">Missões que o Maestro repete todos os dias, à hora do NAS.</p>
+    <p class="muted">Missões que o Maestro repete nos dias e à hora que escolheres (hora do NAS).</p>
     <div id="routines" class="list"></div>
     <button type="button" id="newRoutine">Criar rotina</button>
-    <form id="routine" hidden><h2 id="routineFormTitle">Nova rotina</h2><input id="routineId" type="hidden"><label>Nome<input id="routineName" required maxlength="70"></label><label>Hora<input id="routineTime" type="time" required value="09:00"></label><label>Objetivo<textarea id="routineText" required maxlength="12000" rows="4"></textarea></label><label class="check"><input id="approveRoutine" type="checkbox" required> Autorizo que corra todos os dias, incluindo modelos externos dentro das quotas.</label><div class="actions"><button class="primary">Guardar rotina</button><button type="button" id="cancelRoutine">Cancelar</button></div></form>
+    <form id="routine" hidden><h2 id="routineFormTitle">Nova rotina</h2><input id="routineId" type="hidden"><label>Nome<input id="routineName" required maxlength="70"></label><label>Hora<input id="routineTime" type="time" required value="09:00"></label><fieldset id="routineDays"><legend>Dias</legend></fieldset><label>Objetivo<textarea id="routineText" required maxlength="12000" rows="4"></textarea></label><label class="check"><input id="approveRoutine" type="checkbox" required> Autorizo que corra sozinha nestes dias, incluindo modelos externos dentro das quotas.</label><div class="actions"><button class="primary">Guardar rotina</button><button type="button" id="cancelRoutine">Cancelar</button></div></form>
   </section>
 
   <section data-panel="crew" hidden>
