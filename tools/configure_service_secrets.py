@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run interactively as Maestro's NAS service user after revoking exposed credentials."""
+"""Run interactively as Maestro's NAS service user to configure private service credentials."""
 import getpass
 import json
 import os
@@ -32,4 +32,4 @@ try:
     os.replace(temp, path)
 finally:
     pathlib.Path(temp).unlink(missing_ok=True)
-print("Configuração privada guardada. Reinicia o serviço Maestro quando não houver missões.")
+print("Configuração privada guardada. Home Assistant e Media relêem as credenciais nos pedidos; não reinicies o Maestro.")

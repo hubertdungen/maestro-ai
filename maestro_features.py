@@ -175,6 +175,10 @@ RADARR_KEY = secret("MAESTRO_RADARR_API_KEY") or _read_arr_api_key("radarr", "")
 
 
 def _arr_request(base_url: str, api_key: str, endpoint: str, method: str = "GET", payload: dict | None = None):
+    # Re-read private configuration so portal rotations need no service restart.
+    app = {"7878": "radarr", "8989": "sonarr"}.get(str(urllib.parse.urlparse(base_url).port))
+    if app:
+        api_key = secret(f"MAESTRO_{app.upper()}_API_KEY") or _read_arr_api_key(app, "")
     if not api_key:
         raise ValueError("Chave da integração media não configurada.")
     url = f"{base_url}/api/v3/{endpoint.lstrip('/')}"
