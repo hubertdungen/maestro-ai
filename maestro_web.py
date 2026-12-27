@@ -56,6 +56,8 @@ import maestro_table as TABLE
 import maestro_organizer as ORGANIZER  # noqa: E402
 import maestro_image_notes as IMGNOTES
 import maestro_local as LOCAL
+import maestro_station as STATION
+import maestro_station_integrations as STATION_INTEGRATIONS
 from maestro_activity import ActivityStream, checklist as ACTIVITY_CHECKLIST
 
 CHATS_DIR = M.STATE_DIR / "chats"
@@ -200,7 +202,7 @@ def get_build_info() -> dict:
         MAESTRO_DIR / "maestro_gif.py",
         MAESTRO_DIR / "maestro_organizer.py",
         MAESTRO_DIR / "maestro_queue.py",
-        *[MAESTRO_DIR / name for name in ("maestro_activity.py", "maestro_efficiency.py", "maestro_budget.py", "maestro_deepseek_gateway.py", "maestro_models.py", "maestro_model_policy.py", "maestro_table.py", "maestro_workflow.py", "maestro_runtime.py", "maestro_workflow_ui.py", "maestro_readonly.py", "maestro_qagate.py")],
+        *[MAESTRO_DIR / name for name in ("maestro_activity.py", "maestro_efficiency.py", "maestro_budget.py", "maestro_deepseek_gateway.py", "maestro_models.py", "maestro_model_policy.py", "maestro_table.py", "maestro_workflow.py", "maestro_runtime.py", "maestro_workflow_ui.py", "maestro_station.py", "maestro_station_integrations.py", "maestro_service_secrets.py", "maestro_readonly.py", "maestro_qagate.py")],
         MAESTRO_DIR / "maestro.py",
         SVG_PATH,
         ICO_PATH,
@@ -235,7 +237,7 @@ def start_hot_reload_watcher() -> None:
         MAESTRO_DIR / "maestro_features.py",
         MAESTRO_DIR / "maestro_organizer.py",
         MAESTRO_DIR / "maestro_queue.py",
-        *[MAESTRO_DIR / name for name in ("maestro_activity.py", "maestro_efficiency.py", "maestro_budget.py", "maestro_deepseek_gateway.py", "maestro_models.py", "maestro_model_policy.py", "maestro_table.py", "maestro_workflow.py", "maestro_runtime.py", "maestro_workflow_ui.py", "maestro_readonly.py", "maestro_qagate.py")],
+        *[MAESTRO_DIR / name for name in ("maestro_activity.py", "maestro_efficiency.py", "maestro_budget.py", "maestro_deepseek_gateway.py", "maestro_models.py", "maestro_model_policy.py", "maestro_table.py", "maestro_workflow.py", "maestro_runtime.py", "maestro_workflow_ui.py", "maestro_station.py", "maestro_station_integrations.py", "maestro_service_secrets.py", "maestro_readonly.py", "maestro_qagate.py")],
         MAESTRO_DIR / "maestro.py",
     ]
     initial_mtimes = {}
@@ -867,7 +869,7 @@ def build_conversation_prompt(chat: dict, user_text: str, images: list[str], pla
         "- Perguntas «como faço X» com passos diferentes por sistema: usa um bloco ```qa com uma linha «Q: pergunta», separadores «## Windows/PC» e «## App» (exatamente estes nomes) e passos «1. ...» por baixo de cada um.\n"
         "- Progresso: em tarefas com ferramentas, envia breves mensagens públicas de progresso no início e quando houver descobertas, alterações ou validação. Descreve ações e resultados observados; não exponhas raciocínio privado nem inventes atividade.\n"
         "- Autonomia: tens as ferramentas desta execução por inteiro; confirma as permissões reais desta sessão e não herdes a limitação de outro motor. Executa tu os comandos no NAS em vez de os propor. Um bloco ```bash com botão Autorizar serve só para o que esta sessão não consegue mesmo executar (ex.: sudo interativo). O PC Windows do Hubert (Unreal Engine 5.7) está ao teu alcance: comandos Windows/PowerShell para esse PC corre-os tu com `ssh desktop <comando>` (PowerShell: `ssh desktop powershell -NoProfile -Command ...`), sempre com timeout. Só vão para o Hubert, num bloco ```powershell (ou ```text) sem botão de executar, os comandos de portais cloud/Exchange/Azure ou quando o PC está desligado (ssh dá timeout); nunca correm no bash do NAS.\n"
-        f"- Contexto Serviçoes NAS: Radarr (:7878, key={F.RADARR_KEY}), Sonarr (:8989, key={F.SONARR_KEY}), Home Assistant (:8123).\n"
+        "- Serviços NAS: Radarr (:7878), Sonarr (:8989), Home Assistant (:8123). Credenciais só em ~/.config/maestro/services.json (0600); nunca incluir valores em contexto, logs ou respostas.\n"
         f"- Quotas: Claude 7d={plan['quotas']['claude']['seven_day_pct']:.0f}% (ideal ≤{plan['quotas']['claude']['pace_target_pct']:.0f}%), "
         f"Codex 5h=~{plan['quotas']['codex']['five_hour_est_pct']}%, DeepSeek={plan['quotas']['deepseek']['balance_text']}\n\n"
         f"{history_access}{hist_block}"
@@ -2973,6 +2975,22 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path in ("/", "/index.html"):
             return self._reply(200, ui_file("index.html"), "text/html; charset=utf-8")
+        if u.path == "/station":
+            return self._reply(200, ui_file("station.html"), "text/html; charset=utf-8")
+        if u.path == "/ui/station.js":
+            return self._reply(200, ui_file("station.js"), "application/javascript; charset=utf-8")
+        if u.path == "/ui/station.css":
+            return self._reply(200, ui_file("station.css"), "text/css; charset=utf-8")
+        if u.path == "/api/station/home":
+            return self._reply(200, STATION_INTEGRATIONS.home_snapshot())
+        if u.path == "/api/station/nas":
+            return self._reply(200, STATION_INTEGRATIONS.nas_snapshot())
+        if u.path == "/api/station":
+            with TURN_QUEUE.lock:
+                tasks = copy.deepcopy(TURN_QUEUE.tasks)
+            with JOBS_LOCK:
+                jobs = [{k: copy.deepcopy(j.get(k)) for k in ("status", "chat_id", "task_id", "agent_label", "local", "current_step", "workflow", "project")} for j in ACTIVE_JOBS.values() if j.get("status") == "running"]
+            return self._reply(200, STATION.snapshot(tasks, jobs, queue_settings()["paused"]))
         if u.path == "/ui/app.css":
             return self._reply(200, ui_file("app.css"), "text/css; charset=utf-8")
         if u.path == "/ui/app.js":
@@ -3036,6 +3054,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(200, cat)
         if u.path == "/api/local/assistants":
             return self._reply(200, LOCAL.A.load())
+        if u.path == "/api/local/image":
+            return self._reply(200, LOCAL.IMAGE_JOBS.get(parse_qs(u.query).get("id", [""])[0]) or {"state": "failed", "error": "Esse pedido de imagem já não existe. Vê se a imagem ficou na galeria."})
         if u.path == "/api/local/status":
             return self._reply(200, LOCAL.status())
         if u.path == "/api/orchestration":
@@ -3218,11 +3238,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/media/generate-image":
             try:
                 if str(body.get("source") or "").startswith("local"):
-                    try:
-                        return self._reply(200, F.generate_local_image(LOCAL, str(body.get("prompt") or ""), str(body.get("aspect") or "1:1"),
-                                                                     str(body["source"]).partition(":")[2] or "sdxl"))
-                    except (ValueError, RuntimeError, OSError) as exc:
-                        return self._reply(200, {"error": str(exc)})
+                    return self._reply(200, LOCAL.start_image(lambda step: F.generate_local_image(
+                        LOCAL, str(body.get("prompt") or ""), str(body.get("aspect") or "1:1"), str(body["source"]).partition(":")[2] or "sdxl", step)))
                 return self._reply(200, F.generate_ai_image(str(body.get("prompt") or "Maestro AI"), str(body.get("aspect") or "1:1")))
             except Exception:
                 return self._reply(200, {"error": "O serviço de imagens falhou. Tenta novamente dentro de instantes."})
@@ -3246,11 +3263,26 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/container/action":
             return self._reply(200, F.container_action(str(body.get("name") or ""), str(body.get("action") or "logs")))
 
-        if u.path == "/api/ha/action":
-            return self._reply(200, F.trigger_ha_action(str(body.get("entity_id") or ""), str(body.get("action") or "toggle")))
+        if u.path in ("/api/ha/action", "/api/station/home/action"):
+            origin = self.headers.get("Origin")
+            if (self.headers.get("X-Maestro-Action") != "1"
+                    or self.headers.get("Sec-Fetch-Site") == "cross-site"
+                    or (origin and urlparse(origin).netloc != self.headers.get("Host"))):
+                return self._reply(403, {"error": "Pedido de controlo fora da aplicação"})
+            if u.path == "/api/ha/action":
+                return self._reply(200, F.trigger_ha_action(str(body.get("entity_id") or ""), str(body.get("action") or "toggle")))
+            if body.get("expected_state") not in ("on", "off") or body.get("action") not in ("turn_on", "turn_off"):
+                return self._reply(400, {"error": "Confirma o estado atual e a ação pretendida."})
+            try:
+                return self._reply(200, STATION_INTEGRATIONS.home_action(str(body.get("entity_id") or ""), body["action"], body["expected_state"]))
+            except (ValueError, RuntimeError) as exc:
+                return self._reply(400, {"error": str(exc)})
 
         if u.path == "/api/schedules/save":
-            return self._reply(200, {"schedules": F.save_schedule(body)})
+            try:
+                return self._reply(200, {"schedules": F.save_schedule(body)})
+            except ValueError as exc:
+                return self._reply(400, {"error": str(exc)})
 
         if u.path == "/api/schedules/toggle":
             return self._reply(200, {"schedules": F.toggle_or_delete_schedule(str(body.get("id") or ""), bool(body.get("delete", False)))})
@@ -3427,6 +3459,10 @@ class Handler(BaseHTTPRequestHandler):
                     TURN_QUEUE.update(task['id'], status='queued', reason='evaluating', gave_up=False, auto_retries=0, failed_engines=[], failure_notes=[], error=None, limits_sig=None, auto_heals=0)
             return self._reply(200, {"ok": True})
 
+        if u.path == "/api/local/auto":
+            return self._reply(200, LOCAL.set_auto(bool(body.get("on"))))
+        if u.path == "/api/local/wake":
+            return self._reply(200, LOCAL.wake_in_background())
         if u.path.startswith("/api/local/") and u.path != "/api/local/game":
             try:
                 if u.path == "/api/local/assistant/save":
@@ -3446,6 +3482,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if LOCAL.wants(body):
                     return self._reply(200, LOCAL.send(sys.modules[__name__], body))
+                if LOCAL.auto_wants(sys.modules[__name__], body):
+                    return self._reply(200, LOCAL.send(sys.modules[__name__], body, auto=True))
                 if body.get("steer"):
                     body = steer_prepare(body)
                 return self._reply(200, enqueue_turn(body))
@@ -3457,10 +3495,19 @@ class Handler(BaseHTTPRequestHandler):
         self._reply(404, {"error": "Endpoint não existe"})
 
 
+def _close_local(signum, frame):
+    """O serviço reinicia só o processo principal (KillMode=process): o túnel local tem de sair com ele."""
+    LOCAL.close()
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
 def main() -> None:
+    signal.signal(signal.SIGTERM, _close_local)
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8109
     ensure_all_dirs()
     TURN_QUEUE.recover()
+    F.MAESTRO_DISPATCH = lambda sched, occurrence=None: STATION.dispatch_routine(sys.modules[__name__], sched, occurrence)
     F.start_scheduler_daemon()
     start_chat_organizer()
     start_image_notes()

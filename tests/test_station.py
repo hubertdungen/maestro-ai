@@ -1,0 +1,99 @@
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from types import SimpleNamespace
+import maestro_station as station
+import maestro_features as features
+import maestro_station_integrations as integrations
+import maestro_service_secrets as service_secrets
+
+
+class StationTests(unittest.TestCase):
+    def test_projection_is_based_on_real_nodes(self):
+        jobs = [{'status':'running','chat_id':'a','workflow':{'nodes':[
+            {'id':'scout','title':'Pesquisa','role':'scout','read_only':True,'status':'running','engine':'codex'},
+            {'id':'maker','title':'Código','role':'implementation','status':'pending','depends_on':['scout']}]}}]
+        out = station.snapshot([{'id':'q','status':'queued','chat_id':'b','text':'Missão'}], jobs, True)
+        self.assertEqual(out['schema_version'], 1)
+        self.assertEqual([x['room'] for x in out['workers']], ['research','engineering'])
+        self.assertEqual(out['workers'][1]['depends_on'], ['scout'])
+        self.assertTrue(out['workers'][0]['read_only'])
+        self.assertTrue(out['paused'])
+        self.assertEqual(len([w for w in out['workers'] if w['status']=='running']),1)
+    
+    def test_routine_replay_uses_existing_queue_and_chat(self):
+        chats, tasks = {}, []
+        def save(c):
+            chats[c['id']] = c
+            return c
+        def enqueue(b):
+            tasks.append(dict(id='task-'+str(len(tasks)), status='queued', chat_id=b['id'], request_id=b['request_id']))
+        W=SimpleNamespace(TURN_QUEUE=SimpleNamespace(lock=threading.RLock(),tasks=tasks),
+            CHAT_STORAGE_LOCK=threading.RLock(),load_chat=chats.get,save_chat=save,enqueue_turn=enqueue)
+        sched={'id':'daily','name':'Report','target':'Verificar projecto'}
+        a=station.dispatch_routine(W,sched,'2026-12-27T09:00')
+        b=station.dispatch_routine(W,sched,'2026-12-27T09:00')
+        c=station.dispatch_routine(W,sched,'2026-12-28T09:00')
+        self.assertEqual(a,b)
+        self.assertNotEqual(a,c)
+        self.assertEqual(len(tasks),2)
+        self.assertEqual(len(chats),2)
+
+    def test_legacy_schedule_requires_explicit_opt_in(self):
+        sched=[{'id':'legacy','name':'Report','kind':'maestro_prompt','target':'Check','enabled':True}]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(features,'get_schedules',return_value=sched), patch.object(features,'SCHEDULES_FILE',Path(tmp)/'sched.json'), patch.object(features,'MAESTRO_DISPATCH',return_value={'status':'queued','chat_id':'test'}) as send:
+            r=features.run_schedule_now('legacy','2026-12-27T09:00')
+            self.assertFalse(r['ok'])
+            send.assert_not_called()
+            sched[0]['execute_real']=True
+            r=features.run_schedule_now('legacy','2026-12-27T09:00')
+            self.assertTrue(r['ok'])
+            self.assertIn('queued',r['result'])
+            send.assert_called_once()
+            self.assertNotIn('Executado pelo Maestro',r['result'])
+
+class IntegrationTests(unittest.TestCase):
+    def test_dynamic_entities_add_rename_remove(self):
+        st = {'switch.a': {'state':'on','attributes':{'friendly_name':'A'}},
+              'light.b': {'state':'unavailable','attributes':{'friendly_name':'B'}},
+              'lock.c': {'state':'locked'},'person.d': {'state':'home'}}
+        rows=integrations.entities_from_states(st)
+        self.assertEqual(len(rows),3)
+        self.assertTrue(next(x for x in rows if x['entity_id']=='switch.a')['controllable'])
+        self.assertFalse(next(x for x in rows if x['entity_id']=='light.b')['controllable'])
+        st.pop('switch.a');st['switch.new']={'state':'off','attributes':{'friendly_name':'Novo'}}
+        self.assertNotIn('switch.a',[x['entity_id'] for x in integrations.entities_from_states(st)])
+        self.assertIn('Novo',[x['name'] for x in integrations.entities_from_states(st)])
+
+    def test_home_action_revalidates_no_stale_or_arbitrary_services(self):
+        with patch.object(integrations,'ha_states',return_value={'switch.a':{'state':'off'}}), patch.object(integrations,'_ha_request',return_value=[]) as request:
+            with self.assertRaises(ValueError):
+                integrations.home_action('lock.a','turn_on','off')
+            with self.assertRaises(ValueError):
+                integrations.home_action('switch.a','turn_on','on')
+            request.assert_not_called()
+            self.assertTrue(integrations.home_action('switch.a','turn_on','off')['ok'])
+            request.assert_called_once_with('/api/services/switch/turn_on',{'entity_id':'switch.a'})
+
+    def test_secret_config_must_be_private(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict('os.environ',{},clear=True):
+            path=Path(tmp)/'services.json'
+            path.write_text('{"MAESTRO_HA_TOKEN":"test-only"}')
+            with patch.object(service_secrets,'PATH',path):
+                path.chmod(0o644)
+                self.assertEqual(service_secrets.secret('MAESTRO_HA_TOKEN'),'')
+                path.chmod(0o600)
+                self.assertEqual(service_secrets.secret('MAESTRO_HA_TOKEN'),'test-only')
+
+    def test_nas_cache_and_partial_failure(self):
+        cache={'at':0.0,'data':None}
+        with patch.object(integrations,'NAS_CACHE',cache), patch.object(integrations,'_docker',side_effect=OSError), patch.object(integrations,'_storage',return_value=[{'mount':'/srv/media'}]) as storage, patch.object(integrations,'_host',return_value={'hostname':'test'}):
+            a=integrations.nas_snapshot();b=integrations.nas_snapshot()
+            self.assertEqual(a,b);storage.assert_called_once()
+            self.assertIn('containers',a['errors'])
+            self.assertEqual(a['storage'][0]['mount'],'/srv/media')
+
+if __name__=='__main__':
+    unittest.main()
