@@ -4,7 +4,7 @@
 <canvas id="space" aria-hidden="true"></canvas>
 <div id="labels" role="group" aria-label="Salas da estação"></div>
 
-<div id="talk"><button type="button" id="maestro" title="Ver as conversas">Maestro</button></div>
+<div id="talk"><button type="button" id="maestro" title="Ver missões decorridas, resoluções e reportes">Maestro</button></div>
 <div id="tip" role="tooltip" hidden></div>
 
 <header>
@@ -23,7 +23,7 @@
 
 <nav class="dock" aria-label="Ações">
   <button type="button" class="primary" data-open="mission">Nova missão</button>
-  <button type="button" data-open="talk">Conversas</button>
+  <button type="button" data-open="talk" title="Missões decorridas, resoluções, reportes e conversas">Histórico<span class="wide-only"> e reportes</span></button>
   <button type="button" data-open="queue">Fila <i id="queueBadge" hidden></i></button>
   <button type="button" data-open="routines">Rotinas</button>
   <button type="button" data-open="crew">Chat local</button>
@@ -51,14 +51,37 @@
   </section>
 
   <section data-panel="talk" hidden>
-    <h2>O Maestro agora</h2><p id="mindNow" class="muted">A consultar…</p>
-    <h2>Últimas decisões</h2><div id="mind" class="list"></div>
-    <h2>Entre os agentes</h2><p class="muted">O que foi mesmo dito em cada missão: pedidos, tarefas, resultados. Toca numa mensagem para a ler toda.</p><div id="dialogues"></div>
+    <div id="talkTabs" class="tabs" role="tablist" aria-label="Secções do histórico">
+      <button type="button" role="tab" data-tab="all" aria-selected="true">Tudo</button>
+      <button type="button" role="tab" data-tab="completed" aria-selected="false">Decorridas</button>
+      <button type="button" role="tab" data-tab="reports" aria-selected="false">Reportes</button>
+      <button type="button" role="tab" data-tab="agents" aria-selected="false">Agentes</button>
+    </div>
+
+    <div id="talkCompletedWrap">
+      <h2>Missões decorridas e resoluções</h2>
+      <p class="muted">As últimas missões concluídas, paradas ou falhadas, com o pedido e a resolução final.</p>
+      <div id="completedMissions" class="list"></div>
+    </div>
+
+    <div id="talkReportsWrap">
+      <h2>Reportes do Pulso e Rotinas</h2>
+      <p class="muted">Revisões semanais automáticas do Pulso e últimos resultados das rotinas.</p>
+      <div id="reportsList" class="list"></div>
+    </div>
+
+    <div id="talkAgentsWrap">
+      <h2>O Maestro agora</h2><p id="mindNow" class="muted">A consultar…</p>
+      <h2>Últimas decisões</h2><div id="mind" class="list"></div>
+      <h2>Entre os agentes</h2><p class="muted">O que foi mesmo dito em cada missão com vários agentes: pedidos, tarefas, resultados. Toca numa mensagem para a ler toda.</p><div id="dialogues"></div>
+    </div>
   </section>
 
   <section data-panel="queue" hidden>
     <div class="row"><p id="queueState" class="muted">A consultar…</p><button id="pause" type="button" disabled>Pausar fila</button></div>
+    <p class="muted">Aqui ficam só as missões a correr ou em espera. As já concluídas estão em «Histórico e reportes».</p>
     <div id="queue" class="list"></div>
+    <div class="actions"><button type="button" id="openHistoryFromQueue">Ver missões decorridas e reportes</button></div>
   </section>
 
   <section data-panel="routines" hidden>

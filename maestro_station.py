@@ -70,17 +70,175 @@ def dialogue(turn_id, plan, project=''):
     return sorted(out, key=lambda m: m['ts'])
 
 
-@functools.lru_cache(maxsize=24)
+@functools.lru_cache(maxsize=64)
 def _finished(path, _mtime):
     return json.loads(path.read_text())
+
+
+def _read_cached(path):
+    try:
+        return _finished(path, path.stat().st_mtime_ns)
+    except (OSError, ValueError):
+        return None
+
+
+def _clean_resolution(text):
+    """Remove blocos técnicos internos e checklists de progresso iniciais."""
+    txt = str(text or '').strip()
+    if not txt:
+        return ''
+    txt = re.sub(r'```pulse-action[\s\S]*?```', '', txt).strip()
+    lines = txt.splitlines()
+    last_check = -1
+    for i, ln in enumerate(lines):
+        if re.match(r'^\s*[-*]\s+\[[ xX>]\]\s+', ln):
+            last_check = i
+    if last_check >= 0 and last_check + 1 < len(lines):
+        tail = '\n'.join(lines[last_check + 1:]).strip()
+        if len(tail) >= 40:
+            return tail
+    return txt
+
+
+def _short_words(text, limit=220):
+    s = str(text or '').strip()
+    if len(s) <= limit:
+        return s
+    cut = re.sub(r'\s+\S*$', '', s[:limit]).strip()
+    return (cut or s[:limit].strip()) + '…'
+
+
+def _summary_line(resolution, fallback=''):
+    txt = _clean_resolution(resolution) or str(fallback or '').strip()
+    if not txt:
+        return ''
+    for ln in txt.splitlines():
+        s = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', ln)
+        s = re.sub(r'(\*\*|__|`)', '', s).strip(' #*`>-•')
+        s = re.sub(r'\s+', ' ', s).strip()
+        if not s or re.fullmatch(r'[-_=*]+', s):
+            continue
+        if s.lower() in ('feito e verificado', 'resumo', 'resultado', 'conclusão', 'corrigido'):
+            continue
+        return _short_words(s, 220)
+    return _short_words(txt, 220)
 
 
 def _main_room(job):
     return 'laboratory' if job.get('local') else PROJECT_ROOM.get(job.get('project'), 'command')
 
 
-def talk(folder, tasks, jobs, limit=6):
-    """Conversas das missões a correr e das últimas que tiveram mais do que um agente."""
+def _load_chat_cached(cid, chats_dir, load_chat):
+    if load_chat is not None:
+        return load_chat(cid)
+    if chats_dir is None or not cid:
+        return None
+    clean_id = re.sub(r'[^a-zA-Z0-9_-]', '', str(cid))
+    return _read_cached(chats_dir / f'{clean_id}.json')
+
+
+def _completed_missions(folder, tasks, live, chats_dir=None, load_chat=None, dialogue_ids=(), limit=15):
+    ended = sorted(
+        (t for t in tasks if t.get('status') in ('done', 'interrupted', 'stopped')
+         and t.get('reason') != 'steer' and t.get('id') not in live),
+        key=lambda t: float(t.get('started_at') or t.get('ts') or 0),
+        reverse=True,
+    )
+    out = []
+    for t in ended[:limit]:
+        tid = str(t.get('id') or '')
+        cid = str(t.get('chat_id') or '')
+        chat = _load_chat_cached(cid, chats_dir, load_chat) or {}
+        msgs = chat.get('messages') or []
+        reply = next((m for m in reversed(msgs) if m.get('role') == 'assistant' and m.get('turn_id') == tid), None)
+        if not reply and t.get('status') == 'done':
+            # Conversas antigas sem turn_id: só usa fallback quando esta é a última mensagem do chat
+            last_u = next((m for m in reversed(msgs) if m.get('role') == 'user'), None)
+            if last_u and last_u.get('turn_id') in (None, tid):
+                reply = next((m for m in reversed(msgs) if m.get('role') == 'assistant'), None)
+        reply = reply or {}
+        plan = _read_cached(folder / f'{tid}.json') if folder and tid else None
+        wf_nodes = (plan or {}).get('nodes') or []
+        raw_res = str(reply.get('text') or '')
+        if not raw_res and wf_nodes:
+            raw_res = '\n\n'.join(
+                f"{n.get('title') or n.get('id')}: {(n.get('result') or {}).get('text') or n.get('error') or ''}".strip()
+                for n in wf_nodes if (n.get('result') or {}).get('text') or n.get('error')
+            )
+        resolution = _clean_resolution(raw_res) or str(t.get('error') or '')
+        status = 'failed' if t.get('status') == 'interrupted' else t.get('status')
+        fallback = t.get('error') or ('Parada pelo utilizador.' if status == 'stopped' else 'Sem resumo escrito.')
+        project = chat.get('folder_id') or chat.get('project') or t.get('project') or ''
+        exec_project = chat.get('project') or t.get('project') or ''
+        agent_raw = reply.get('agent_used') or t.get('assigned_engine') or ''
+        if not agent_raw and wf_nodes:
+            agent_raw = ', '.join(dict.fromkeys(_agent(n) for n in wf_nodes))
+        todos = reply.get('todos') or []
+        ts = reply.get('ts') or (plan or {}).get('finished_at') or t.get('started_at') or t.get('ts') or 0
+        out.append(dict(
+            id=_short(tid),
+            chat_id=_short(cid),
+            title=_short(chat.get('title') or t.get('text') or 'Missão', 120),
+            objective=_short(t.get('text'), 500),
+            status=status,
+            project=_short(project),
+            room=PROJECT_ROOM.get(exec_project, 'command'),
+            agent=_agent({'actual_agent': agent_raw}) if agent_raw else 'Maestro',
+            ts=float(ts),
+            elapsed_s=reply.get('elapsed_s'),
+            summary=_summary_line(resolution, fallback),
+            resolution=_short(resolution or fallback, 2800),
+            todos_done=sum(1 for x in todos if x.get('status') == 'completed'),
+            todos_total=len(todos),
+            workflow_tasks=len(wf_nodes),
+            has_dialogue=tid in dialogue_ids,
+        ))
+    return out
+
+
+def _reports(pulse_state_path=None, schedules=None):
+    out = []
+    if pulse_state_path is not None:
+        state = _read_cached(pulse_state_path) or {}
+        for key, run in sorted((state.get('runs') or {}).items(), reverse=True):
+            if run.get('deleted_at') and not run.get('summary'):
+                continue
+            summary_raw = run.get('summary') or ''
+            cleaned = _clean_resolution(summary_raw)
+            ts = run.get('completed_at') or run.get('submitted_at') or run.get('created_at') or 0
+            out.append(dict(
+                id='pulse:' + str(key),
+                kind='pulse',
+                title='Revisão semanal do Pulso · ' + str(key),
+                status='done' if summary_raw else 'pending',
+                ts=float(ts),
+                agent=_agent({'actual_agent': run.get('model_id')}) if run.get('model_id') else 'Maestro',
+                chat_id=_short(run.get('chat_id')),
+                summary=_summary_line(cleaned, 'A aguardar execução ou conclusão da revisão semanal.'),
+                text=_short(cleaned or 'Ainda sem resumo: a revisão aguarda execução ou conclusão.', 3500),
+            ))
+    for s in schedules or []:
+        if not s.get('last_run') and not s.get('last_result'):
+            continue
+        res = str(s.get('last_result') or '').strip()
+        m_chat = re.search(r'chat-[\w-]+', res)
+        target = str(s.get('target') or '').strip()
+        full = res + (f'\n\nObjetivo: {target}' if target and target not in res else '')
+        out.append(dict(
+            id='routine:' + str(s.get('id') or ''),
+            kind='routine',
+            title=_short(s.get('name') or 'Rotina', 120),
+            status='done' if s.get('enabled') else 'stopped',
+            when=_short(s.get('last_run'), 40),
+            chat_id=m_chat.group(0) if m_chat else '',
+            summary=_short(res or target, 220),
+            text=_short(full, 1200),
+        ))
+    return out
+
+
+def talk(folder, tasks, jobs, limit=6, chats_dir=None, load_chat=None, pulse_state_path=None, schedules=None):
+    """Conversas das missões a correr, missões decorridas com resoluções e reportes."""
     by_id, missions, live = {t.get('id'): t for t in tasks}, [], set()
     for job in jobs:
         plan = job.get('workflow') or {}
@@ -159,7 +317,10 @@ def talk(folder, tasks, jobs, limit=6):
         if any(m['kind'] == 'result' for m in said):
             missions.append(dict(id=path.stem, chat_id=_short(task.get('chat_id')), title=_short(plan.get('objective'), 120),
                                  running=False, ts=plan.get('finished_at') or plan.get('updated_at') or mtime / 1e9, messages=said))
-    return dict(missions=missions)
+    dialogue_ids = {m['id'] for m in missions}
+    completed = _completed_missions(folder, tasks, live, chats_dir=chats_dir, load_chat=load_chat, dialogue_ids=dialogue_ids)
+    reports = _reports(pulse_state_path=pulse_state_path, schedules=schedules)
+    return dict(missions=missions, completed=completed, reports=reports)
 
 
 def snapshot(tasks, jobs, paused):

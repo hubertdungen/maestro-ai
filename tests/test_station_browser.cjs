@@ -11,9 +11,16 @@ const DATA = {
     queue: [{ id: 'q1', chat_id: 'c1', status: 'queued', reason: 'evaluating', title: 'Em fila' }, { id: 'q2', chat_id: 'c2', status: 'interrupted', reason: 'interrupted', title: 'Interrompida' }, { id: 'q3', chat_id: 'c3', status: 'running', reason: '', title: 'A correr' }],
     workers: [{ chat_id: 'c3', id: 'w', title: 'Escrever código', status: 'running', model: 'codex', room: 'engineering', agent: 'Codex', turn_id: 't3', acts: [{ kind: 'action', ts: now, text: "A executar comando: /bin/bash -lc 'python3 -m unittest'" }], step: '', depends_on: [] }] },
   '/api/chat/job': { job: { status: 'running', elapsed_s: 65, todos: [{ text: 'Ler o código', status: 'completed' }, { text: 'Corrigir o erro', status: 'in_progress' }], progress_events: [{ kind: 'update', text: 'Encontrei a causa.' }] } },
-  '/api/station/talk': { missions: [{ id: 'm1', chat_id: 'c8', title: 'Corrigir o turno', running: false, ts: now, messages: [
-    { id: 'm1:1', ts: now - 900, source: { name: 'Maestro', room: 'command' }, to: [{ name: 'DeepSeek', room: 'research', node: 'a' }], kind: 'order', text: 'Procurar a causa\nSó leitura' },
-    { id: 'm1:2', ts: now - 800, source: { name: 'DeepSeek', room: 'research', node: 'a' }, to: [{ name: 'Codex', room: 'engineering', node: 'b' }], kind: 'result', text: '**Está** no turno.' }] }] },
+  '/api/station/talk': {
+    missions: [{ id: 'm1', chat_id: 'c8', title: 'Corrigir o turno', running: false, ts: now, messages: [
+      { id: 'm1:1', ts: now - 900, source: { name: 'Maestro', room: 'command' }, to: [{ name: 'DeepSeek', room: 'research', node: 'a' }], kind: 'order', text: 'Procurar a causa\nSó leitura' },
+      { id: 'm1:2', ts: now - 800, source: { name: 'DeepSeek', room: 'research', node: 'a' }, to: [{ name: 'Codex', room: 'engineering', node: 'b' }], kind: 'result', text: '**Está** no turno.' }] }],
+    completed: [{ id: 'd1', chat_id: 'c9', title: 'Auditoria do Pulso', objective: 'Verifica o Pulso e serviços', status: 'done', agent: 'Antigravity', ts: now - 300, elapsed_s: 95,
+      summary: 'O Pulso está saudável e sem alertas abertos.',
+      resolution: 'O Pulso está saudável e sem alertas abertos.\n\nDetalhes adicionais verificados: contentores todos ativos e discos com margem suficiente para a semana inteira.' }],
+    reports: [{ id: 'pulse:2026-12-26', kind: 'pulse', title: 'Revisão semanal do Pulso · 2026-12-26', status: 'done', ts: now - 1200, agent: 'Codex', chat_id: 'c8',
+      summary: 'Gluetun estabilizado e sem falhas novas.', text: 'Gluetun estabilizado e sem falhas novas.' }],
+  },
   '/api/orchestrator/thoughts': { now: '1 a correr', thoughts: [{ ts: now - 900, req: 'Corrigir', text: 'escolhi Codex: livre' }] },
   '/api/schedules': { schedules: [{ id: 's1', name: 'Legado', kind: 'maestro_prompt', time_hhmm: '09:00', target: 'Ver discos', enabled: true, last_result: 'Executado pelo Maestro' }, { id: 's2', name: 'Real', kind: 'maestro_prompt', time_hhmm: '10:00', target: 'Resumo', enabled: true, execute_real: true, last_result: 'Missão queued · chat-abc' }, { id: 's3', name: 'Antiga', kind: 'ha_check', time_hhmm: '02:00', target: 'x', enabled: true }] },
   '/api/local/status': { state: 'available', reason: '', models: [{ name: 'qwen:4b', size: 3e9 }], busy: false, game_mode: false },
@@ -77,8 +84,16 @@ const DATA = {
       });
       assert.ok(distinctLooks, 'individuos na mesma sala devem ser visualmente distintos');
 
-      // Conversas: registo, leitura completa e repetição na estação, com quem fala e a quem, e visita à sala
-      await dock('talk'); await page.getByText('Escolhi Codex: livre').waitFor(); await page.locator('details summary').click();
+      // Histórico e reportes: missões decorridas, resoluções, reportes e diálogo entre agentes
+      await dock('talk');
+      await page.getByText('Auditoria do Pulso').waitFor();
+      await page.getByText('Revisão semanal do Pulso · 2026-12-26').waitFor();
+      await btn('Ler tudo').click();
+      await page.getByText(/Detalhes adicionais verificados/).waitFor();
+      await page.locator('#talkTabs [data-tab=reports]').click();
+      assert.ok(await page.locator('#talkCompletedWrap').isHidden());
+      await page.locator('#talkTabs [data-tab=all]').click();
+      await page.getByText('Escolhi Codex: livre').waitFor(); await page.locator('details summary').click();
       const msg = page.locator('.msg').nth(1); assert.match(await msg.innerText(), /DeepSeek[\s\S]*Codex \(Engenharia\)[\s\S]*Está no turno/); await msg.click(); assert.equal(await msg.getAttribute('aria-expanded'), 'true');
       await btn('Rever na estação').click(); assert.ok(await page.locator('#drawer').isHidden());
       await page.locator('.balloon', { hasText: 'Maestro para DeepSeek' }).waitFor();
@@ -104,7 +119,8 @@ const DATA = {
       await btn('Cancelar').click(); await yes(); await sent('/api/chat/queue/cancel', b => b.task_id === 'q1');
       await btn('Avançar já').click(); await yes(); await sent('/api/chat/queue/force', b => b.task_id === 'q1');
       await btn('Parar').click(); await yes(); await sent('/api/chat/stop', b => b.id === 'c3');
-      await btn('Pausar fila').click(); await sent('/api/queue/policy', b => b.paused === true); await said('pausa'); await shut();
+      await btn('Pausar fila').click(); await sent('/api/queue/policy', b => b.paused === true); await said('pausa');
+      await btn('Ver missões decorridas e reportes').click(); assert.equal(await page.locator('#drawerTitle').innerText(), 'Histórico e reportes'); await shut();
 
       // Rotinas
       await dock('routines');

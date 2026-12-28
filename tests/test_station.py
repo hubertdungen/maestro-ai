@@ -65,6 +65,48 @@ class StationTests(unittest.TestCase):
         self.assertEqual(talk['missions'][0]['messages'][2]['to'][0]['room'], 'research')
         self.assertEqual(talk['missions'][0]['messages'][3]['source']['name'], 'wayback')
 
+    def test_talk_includes_completed_missions_and_reports(self):
+        chats = {
+            'c1': {
+                'id': 'c1',
+                'title': 'Auditoria do Pulso',
+                'project': 'nas',
+                'messages': [
+                    {'turn_id': 't1', 'role': 'user', 'text': 'Verifica o Pulso'},
+                    {'turn_id': 't1', 'role': 'assistant', 'agent_used': 'Motor · Antigravity (gemini)', 'elapsed_s': 75.0, 'ts': 200.0,
+                     'todos': [{'text': 'Ver estado', 'status': 'completed'}],
+                     'text': 'Vou verificar.\n\n- [x] Ver estado\n\n**Feito e verificado**\nO Pulso está operacional sem alertas ativos.'},
+                ],
+            },
+        }
+        tasks = [
+            {'id': 't1', 'chat_id': 'c1', 'project': 'nas', 'status': 'done', 'ts': 100.0, 'started_at': 110.0, 'text': 'Verifica o Pulso'},
+            {'id': 't2', 'chat_id': 'c1', 'project': 'nas', 'status': 'stopped', 'reason': 'steer', 'ts': 120.0, 'started_at': 121.0, 'text': 'Orientação'},
+            {'id': 't3', 'chat_id': 'c2', 'project': 'casa', 'status': 'interrupted', 'ts': 130.0, 'started_at': 131.0, 'text': 'Ligar luz', 'error': 'Sem ligação'},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wf_dir = tmp_path / 'workflows'
+            wf_dir.mkdir()
+            pulse_file = tmp_path / 'pulse-weekly.json'
+            pulse_file.write_text(station.json.dumps({'runs': {
+                '2026-12-26': {'completed_at': 300.0, 'model_id': 'codex:gpt-6.3-astra', 'chat_id': 'chat-pw',
+                               'summary': '**Corrigido** — Gluetun normalizado e sem novos erros.'},
+            }}))
+            schedules = [{'id': 's1', 'name': 'Checkup Matinal', 'enabled': True, 'last_run': '28/12 09:00', 'last_result': 'Tudo operacional', 'target': 'Ver discos'}]
+            out = station.talk(wf_dir, tasks, [], load_chat=chats.get, pulse_state_path=pulse_file, schedules=schedules)
+        self.assertEqual([c['id'] for c in out['completed']], ['t3', 't1'])
+        done_item = next(c for c in out['completed'] if c['id'] == 't1')
+        self.assertEqual(done_item['status'], 'done')
+        self.assertEqual(done_item['agent'], 'Antigravity')
+        self.assertNotIn('- [x]', done_item['resolution'])
+        self.assertIn('Pulso está operacional', done_item['summary'])
+        fail_item = next(c for c in out['completed'] if c['id'] == 't3')
+        self.assertEqual(fail_item['status'], 'failed')
+        self.assertIn('Sem ligação', fail_item['resolution'])
+        self.assertEqual([r['kind'] for r in out['reports']], ['pulse', 'routine'])
+        self.assertIn('Gluetun normalizado', out['reports'][0]['summary'])
+
     def test_routine_runs_only_on_chosen_weekdays(self):
         monday, saturday = features.dt.datetime(2026, 12, 28, 9, 0), features.dt.datetime(2027, 1, 2, 9, 0)
         base = {'enabled': True, 'time_hhmm': '09:00'}

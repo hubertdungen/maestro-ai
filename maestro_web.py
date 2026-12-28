@@ -2991,12 +2991,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(200, STATION_INTEGRATIONS.nas_snapshot())
         if u.path == "/api/station/talk":
             with TURN_QUEUE.lock:
-                tasks = [{k: t.get(k) for k in ("id", "chat_id", "project", "text", "ts")} for t in TURN_QUEUE.tasks]
+                tasks = [{k: t.get(k) for k in ("id", "chat_id", "project", "text", "ts", "status", "reason", "started_at", "assigned_engine", "error")} for t in TURN_QUEUE.tasks]
             with JOBS_LOCK:
                 jobs = [{k: copy.deepcopy(j.get(k)) for k in ("chat_id", "task_id", "workflow", "project", "agent_label", "current_step", "t0", "progress_events", "subagents", "collab")}
                         | {"children": [{k: copy.deepcopy(c.get(k)) for k in ("node_id", "progress_events")} for c in j.get("children", []) if c.get("status") == "running"]}
                         for j in ACTIVE_JOBS.values() if j.get("status") == "running"]
-            return self._reply(200, STATION.talk(M.STATE_DIR / "workflows", tasks, jobs))
+            return self._reply(200, STATION.talk(
+                M.STATE_DIR / "workflows",
+                tasks,
+                jobs,
+                chats_dir=CHATS_DIR,
+                pulse_state_path=M.STATE_DIR / "pulse-weekly.json",
+                schedules=F.get_schedules(),
+            ))
         if u.path == "/api/station":
             with TURN_QUEUE.lock:
                 tasks = copy.deepcopy(TURN_QUEUE.tasks)

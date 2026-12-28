@@ -566,7 +566,7 @@ function personAt(px, py) {
   return null;
 }
 function about(h) { // [nome, estado, linhas]
-  if (h.boss) { const n = ((snapshot || {}).workers || []).filter(w => w.status === 'running'), last = (mind.thoughts || [])[0]; return ['Maestro', 'Orquestrador', [n.length ? 'A coordenar ' + n.map(agentName).join(', ') + '.' : 'À espera de uma missão.', last && 'Última decisão, às ' + hour(last.ts) + ': ' + last.text + '.', 'Clica para ver as conversas.']]; }
+  if (h.boss) { const n = ((snapshot || {}).workers || []).filter(w => w.status === 'running'), last = (mind.thoughts || [])[0]; return ['Maestro', 'Orquestrador', [n.length ? 'A coordenar ' + n.map(agentName).join(', ') + '.' : 'À espera de uma missão.', last && 'Última decisão, às ' + hour(last.ts) + ': ' + last.text + '.', 'Clica para ver missões decorridas, resoluções e reportes.']]; }
   if (h.courier) { const m = h.courier.msg, to = [...new Set((m.to || []).map(t => t.name))].join(' e '), verb = h.courier.boss ? 'Leva uma tarefa a ' : m.kind === 'order' ? 'A delegar tarefa a ' : m.kind === 'update' ? 'A partilhar progresso com ' : 'Leva o resultado a '; return [h.courier.boss ? 'Drone do Maestro' : m.source.name, h.courier.back ? 'De volta ao posto' : verb + to, [gist(m.text, 160)]]; }
   if (h.thing) { const on = h.thing.names.some(deviceOn); return [h.thing.names[0], on ? 'Ligada' : 'Desligada', []]; }
   const w = h.p.job; if (w) { const a = lastAct(w), l = live[w.chat_id] || {}, note = noteOf(w); return [agentName(w), a ? a.text : 'A pensar', [note && '«' + gist(note, 170) + '»', taskOf(w), 'Missão: ' + (w.turn_id && w.title ? w.title : missionName(w.chat_id)), l.since && 'Há ' + clock((Date.now() - l.since) / 1000)]]; }
@@ -580,8 +580,9 @@ function drawTip() {
   const left = small() ? (innerWidth - w) / 2 : right ? x + 14 * cam.s : x - 14 * cam.s - w; tip.style.transform = `translate(${Math.round(Math.max(8, Math.min(innerWidth - w - 8, left)))}px,${Math.round(Math.max(60, Math.min(innerHeight - H - 90, y - H / 2 - 8 * cam.s)))}px)`;
 }
 
-// ── Conversas: o que cada um disse, ao vivo ou revisto ──
-let missions = [], mind = { now: '', thoughts: [] }, said = null, script = [], playing = null, replay = '';
+// ── Conversas, missões decorridas e reportes ──
+let missions = [], completedMissions = [], reports = [], mind = { now: '', thoughts: [] }, said = null, script = [], playing = null, replay = '', talkTab = 'all';
+const openTalks = {}, openResolutions = {};
 const key_ = (a, b) => a + ':' + b;
 function play(m) {
   playing = { until: Date.now() + (calm ? 5000 : 3200), started: Date.now(), m }; const to = [...new Set((m.to || []).map(x => x.name))];
@@ -601,7 +602,7 @@ function stage() { // uma fala de cada vez: a seguinte espera que a entrega cheg
 function rewatch(m) { closePanel(); script = [...m.messages]; replay = m.id; playing = null; couriers = []; look(''); notice('A rever uma missão já feita.', { label: 'Parar', keep: true, run: () => { script = []; replay = ''; playing = null; couriers = []; $('notice').hidden = true; } }); }
 async function refreshTalk() {
   const [t, th] = await Promise.all([api('/api/station/talk').catch(() => null), api('/api/orchestrator/thoughts').catch(() => null)]);
-  if (t) missions = t.missions || []; if (th) mind = th;
+  if (t) { missions = t.missions || []; completedMissions = t.completed || []; reports = t.reports || []; } if (th) mind = th;
   const lines = [...missions.flatMap(m => m.messages.map(x => ({ ...x, running: m.running }))),
     ...(mind.thoughts || []).map(x => ({ id: key_('t', x.ts), ts: x.ts, source: { name: 'Maestro', room: 'command' }, to: [], kind: 'thought', text: '«' + x.req + '»: ' + x.text })),
     ...((snapshot || {}).workers || []).flatMap(w => (w.acts || []).filter(a => a.kind === 'update').map(a => ({ id: key_(w.chat_id + w.id, a.ts), ts: a.ts, source: { name: agentName(w), room: w.room, node: w.id }, to: w.room === 'command' ? [] : [{ name: 'Maestro', room: 'command' }], kind: 'update', text: a.text, running: true })))].sort((a, b) => a.ts - b.ts);
@@ -619,8 +620,54 @@ function line(m) {
   const to = [...new Set((m.to || []).map(x => x.name + (x.node ? ' (' + ROOMS[x.room].name + ')' : '')))]; head.append(who, node('span', 'para ' + to.join(', '))); e.append(head, node('span', plain(m.text), 'msg-text'), node('small', (KIND[m.kind] || 'Nota') + ' · ' + hour(m.ts)));
   e.setAttribute('aria-expanded', 'false'); e.onclick = () => e.setAttribute('aria-expanded', String(e.getAttribute('aria-expanded') !== 'true')); return e;
 }
+const dateHour = ts => ts ? new Date(ts * 1000).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+function resolutionCard(item_, kind) {
+  const card = node('article', null, 'mission-card'), st = kind === 'pulse' ? 'pulse' : item_.status;
+  card.dataset.status = st;
+  const meta = node('div', null, 'mission-meta');
+  const badgeLabel = kind === 'pulse' ? (item_.status === 'done' ? 'Pulso semanal' : 'Pulso à espera') : kind === 'routine' ? 'Rotina' : status(item_.status);
+  const badge = node('span', badgeLabel, 'badge'); badge.dataset.status = st;
+  meta.append(badge);
+  const details = [item_.ts ? dateHour(item_.ts) : item_.when, item_.elapsed_s ? clock(item_.elapsed_s) : '', item_.agent].filter(Boolean);
+  if (details.length) meta.append(node('span', details.join(' · ')));
+  card.append(meta, node('strong', item_.title || 'Missão'));
+  if (item_.objective && plain(item_.objective).toLowerCase() !== plain(item_.title).toLowerCase()) {
+    card.append(node('p', 'Pedido: ' + plain(item_.objective), 'mission-obj'));
+  }
+  const fullRaw = kind === 'mission' ? item_.resolution : item_.text;
+  const fullClean = plain(fullRaw || item_.summary || '');
+  const shortClean = plain(item_.summary || fullClean);
+  const long = fullClean.length > shortClean.length + 25;
+  const key = (kind === 'mission' ? 'm:' : 'r:') + item_.id;
+  const box = node('div', null, 'resolution-box');
+  const lbl = node('span', kind === 'mission' ? (item_.status === 'failed' ? 'Motivo / resultado' : 'Resolução') : 'Reporte', 'resolution-label');
+  const txt = node('p', openResolutions[key] || !long ? fullClean : shortClean, 'resolution-text');
+  box.append(lbl, txt);
+  card.append(box);
+  const row = actions();
+  if (long) {
+    const toggle = button(openResolutions[key] ? 'Recolher' : 'Ler tudo', () => {
+      openResolutions[key] = !openResolutions[key];
+      txt.textContent = openResolutions[key] ? fullClean : shortClean;
+      toggle.textContent = openResolutions[key] ? 'Recolher' : 'Ler tudo';
+    });
+    row.append(toggle);
+  }
+  if (item_.chat_id) row.append(button('Ver conversa', () => openChat(item_.chat_id)));
+  const dlg = kind === 'mission' && missions.find(m => m.id === item_.id && m.messages && m.messages.length);
+  if (dlg) row.append(button('Rever na estação', () => rewatch(dlg), 'primary'));
+  if (row.children.length) card.append(row);
+  return card;
+}
 function drawTalk() {
-  if (panel !== 'talk') return; $('mindNow').textContent = mind.now ? mind.now[0].toUpperCase() + mind.now.slice(1) + '.' : 'A consultar…';
+  if (panel !== 'talk') return;
+  for (const b of $('talkTabs').children) b.setAttribute('aria-selected', String(b.dataset.tab === talkTab));
+  $('talkCompletedWrap').hidden = !['all', 'completed'].includes(talkTab);
+  $('talkReportsWrap').hidden = !['all', 'reports'].includes(talkTab);
+  $('talkAgentsWrap').hidden = !['all', 'agents'].includes(talkTab);
+  fill('completedMissions', completedMissions, c => resolutionCard(c, 'mission'), 'Ainda não há missões decorridas registadas.');
+  fill('reportsList', reports, r => resolutionCard(r, r.kind === 'pulse' ? 'pulse' : 'routine'), 'Ainda não há reportes do Pulso nem de rotinas.');
+  $('mindNow').textContent = mind.now ? mind.now[0].toUpperCase() + mind.now.slice(1) + '.' : 'A consultar…';
   fill('mind', (mind.thoughts || []).slice(0, 4), x => item(x.text[0].toUpperCase() + x.text.slice(1), ['«' + x.req + '» · ' + hour(x.ts)]), 'Sem decisões desde que o Maestro arrancou.');
   fill('dialogues', missions.map(({ ts, ...m }) => m), m => {
     const d = node('details'), s = node('summary'), when = m.messages.length ? new Date(m.messages[0].ts * 1000).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' }) : ''; d.open = m.running || !!(openTalks[m.id]); d.ontoggle = () => { openTalks[m.id] = d.open; };
@@ -628,7 +675,6 @@ function drawTalk() {
     const row = actions(); if (m.messages.length) row.append(button('Rever na estação', () => rewatch(m), 'primary')); if (m.chat_id) row.append(button('Ver conversa', () => openChat(m.chat_id))); d.append(row, ...m.messages.map(line)); return d;
   }, 'Ainda não houve missões com vários agentes.');
 }
-const openTalks = {};
 
 function drawCrew(D, t) {
   for (const p of couriers) if (!p.boss) drawCourier(D, p, t);
@@ -707,7 +753,7 @@ function loop(now) {
 }
 
 // ───────────────────────── Painel lateral ─────────────────────────
-const TITLES = { mission: 'Nova missão', queue: 'Fila de trabalho', routines: 'Rotinas', crew: 'Chat local', talk: 'Conversas' };
+const TITLES = { mission: 'Nova missão', queue: 'Fila de trabalho', routines: 'Rotinas', crew: 'Chat local', talk: 'Histórico e reportes' };
 let opener = null;
 function openPanel(name, { focus = true } = {}) {
   if (!panel) opener = document.activeElement; panel = name; $('drawer').hidden = false;
@@ -759,6 +805,8 @@ $('close').onclick = closePanel;
 addEventListener('keydown', e => { if (e.key === 'Escape' && panel && !$('ask').open) closePanel(); });
 for (const b of document.querySelectorAll('[data-open]')) b.onclick = () => panel === b.dataset.open ? closePanel() : b.dataset.open === 'mission' ? newMission() : openPanel(b.dataset.open);
 $('gActive').onclick = $('gWaiting').onclick = () => openPanel('queue'); $('maestro').onclick = () => openPanel('talk'); $('gLocal').onclick = () => openRoom('laboratory');
+$('openHistoryFromQueue').onclick = () => openPanel('talk');
+for (const b of $('talkTabs').children) b.onclick = () => { talkTab = b.dataset.tab; $('drawer').scrollTop = 0; drawTalk(); };
 
 for (const id in ROOMS) { const b = node('button'); b.type = 'button'; b.dataset.room = id; b.append(node('strong', ROOMS[id].name), node('span', '…')); b.onclick = () => openRoom(id); $('labels').append(b); }
 
@@ -798,7 +846,7 @@ function render(force) {
   }, 'Ninguém está a trabalhar nesta sala.');
   const extra = [{ id: selected, chats: selected === 'command' ? chats : [], local: selected === 'laboratory' ? local : null }];
   fill('roomExtra', extra, () => {
-    const box = node('div'); box.append(actions(button('Nova missão', () => newMission(PROJECT[selected]), 'primary'), ...(selected === 'laboratory' ? [button('Chat local', () => openPanel('crew'))] : [])));
+    const box = node('div'); box.append(actions(button('Nova missão', () => newMission(PROJECT[selected]), 'primary'), ...(selected === 'command' ? [button('Histórico e reportes', () => openPanel('talk'))] : []), ...(selected === 'laboratory' ? [button('Chat local', () => openPanel('crew'))] : [])));
     if (selected === 'command' && chats.length) { box.append(node('h2', 'Últimas conversas')); for (const c of chats) { const e = item(c.title, [new Date(c.updated_at * 1000).toLocaleString('pt-PT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })]); e.append(actions(button('Abrir', () => openChat(c.id)))); box.append(e); } }
     if (selected === 'laboratory' && local) { box.append(node('h2', 'PC fixo'), node('p', localText(), 'muted')); if ((local.models || []).length) box.append(node('h2', 'Modelos instalados')); for (const m of local.models || []) box.append(item(m.name, [bytes(m.size)])); }
     return box;
