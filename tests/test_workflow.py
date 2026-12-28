@@ -194,6 +194,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(W.needs_workflow('Divide por subtarefas'))
         # Uma ordem que já traz a divisão por agentes não pode cair num turno de um só agente.
         self.assertTrue(W.needs_workflow('Entregar: 1. cenas.\n\nDivisão do trabalho (escritores em paralelo):\n- C++ com `write_paths` em Source/'))
+        self.assertTrue(W.needs_workflow('Investiga a série no Wayback. Mete agentes a trabalhar nisto.'))
+        self.assertTrue(W.needs_workflow('Põe vários agentes a pesquisar e cruzar resultados.'))
         self.assertFalse(W.needs_workflow('Corre os testes em paralelo.'))
 
 

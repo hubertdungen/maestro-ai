@@ -75,16 +75,70 @@ def _finished(path, _mtime):
     return json.loads(path.read_text())
 
 
+def _main_room(job):
+    return 'laboratory' if job.get('local') else PROJECT_ROOM.get(job.get('project'), 'command')
+
+
 def talk(folder, tasks, jobs, limit=6):
     """Conversas das missões a correr e das últimas que tiveram mais do que um agente."""
     by_id, missions, live = {t.get('id'): t for t in tasks}, [], set()
     for job in jobs:
         plan = job.get('workflow') or {}
+        turn = str(job.get('task_id') or '')
         if plan.get('nodes'):
-            turn = str(job.get('task_id') or '')
             live.add(turn)
+            said = dialogue(turn, plan, job.get('project'))
+            nodes = {n['id']: n for n in plan.get('nodes') or []}
+            who = {nid: dict(name=_agent(n), room=_room(n, job.get('project')), node=nid) for nid, n in nodes.items()}
+            seen = {m['id'] for m in said}
+            for c in job.get('children') or []:
+                nid = c.get('node_id')
+                if nid not in who:
+                    continue
+                heirs = [who[o['id']] for o in nodes.values() if nid in (o.get('depends_on') or [])]
+                for ev in c.get('progress_events') or []:
+                    if ev.get('kind') == 'update' and ev.get('text') and ev.get('ts'):
+                        mid = f'{turn}:{nid}:u:{ev["ts"]}'
+                        if mid not in seen:
+                            seen.add(mid)
+                            said.append(dict(id=mid, ts=ev['ts'], source=who[nid], to=heirs or [MAESTRO], kind='update', text=_short(ev['text'], 600)))
+            said.sort(key=lambda m: m['ts'])
             missions.append(dict(id=turn, chat_id=_short(job.get('chat_id')), title=_short(plan.get('objective'), 120),
-                                 running=True, ts=time.time(), messages=dialogue(turn, plan, job.get('project'))))
+                                 running=True, ts=time.time(), messages=said))
+        elif turn:
+            task = by_id.get(turn) or {}
+            title = _short(task.get('text') or job.get('current_step') or job.get('agent_label'), 120)
+            main_name = _agent({'actual_agent': job.get('agent_label')})
+            main_who = dict(name=main_name, room=_main_room(job), node=turn)
+            t0 = float(job.get('t0') or task.get('ts') or time.time())
+            said = []
+            if task.get('text'):
+                said.append(dict(id=turn + ':ask', ts=t0, source=HUBERT, to=[MAESTRO], kind='ask', text=_short(task.get('text'), 900)))
+            said.append(dict(id=turn + ':order', ts=t0 + .001, source=MAESTRO, to=[main_who], kind='order',
+                             text=_short(task.get('text') or job.get('current_step') or title, 900)))
+            for ev in job.get('collab') or []:
+                src = ev.get('source') or main_who
+                if isinstance(src, dict) and 'id' in src and 'node' not in src:
+                    src = dict(name=src.get('name', 'Subagente'), room=src.get('room', 'research'), node=src['id'])
+                tos = []
+                for t in (ev.get('to') or [main_who]):
+                    if isinstance(t, dict) and 'id' in t and 'node' not in t:
+                        tos.append(dict(name=t.get('name', 'Subagente'), room=t.get('room', 'research'), node=t['id']))
+                    elif isinstance(t, dict):
+                        tos.append(t)
+                said.append(dict(id=f'{turn}:{ev["id"]}', ts=ev.get('ts') or time.time(),
+                                 source=src, to=tos or [MAESTRO], kind=ev.get('kind') or 'order', text=_short(ev.get('text'), 600)))
+            subs = [dict(name=s.get('name', 'Subagente'), room=s.get('room', 'research'), node=s.get('id'))
+                    for s in (job.get('subagents') or []) if s.get('id')]
+            for ev in job.get('progress_events') or []:
+                if ev.get('kind') == 'update' and ev.get('text') and ev.get('ts'):
+                    said.append(dict(id=f'{turn}:u:{ev["ts"]}', ts=ev['ts'], source=main_who,
+                                     to=subs or [MAESTRO], kind='update', text=_short(ev['text'], 600)))
+            said.sort(key=lambda m: m['ts'])
+            if said:
+                live.add(turn)
+                missions.append(dict(id=turn, chat_id=_short(job.get('chat_id')), title=title,
+                                     running=True, ts=time.time(), messages=said))
     files = []
     for path in folder.glob('*.json'):
         try:
@@ -138,8 +192,16 @@ def snapshot(tasks, jobs, paused):
                                 title=_short(job.get('agent_label')), status='running',
                                 agent=_agent({'actual_agent': job.get('agent_label')}), acts=_acts(job),
                                 model=_short(job.get('agent_label')),
-                                room='laboratory' if job.get('local') else PROJECT_ROOM.get(job.get('project'), 'command'),
+                                room=_main_room(job),
                                 step=_short(job.get('current_step'))))
+            for sub in job.get('subagents') or []:
+                workers.append(dict(chat_id=_short(job.get('chat_id')), id=_short(sub.get('id')),
+                                    title=_short(sub.get('name')), status=_short(sub.get('status') or 'running'),
+                                    model=_short(job.get('agent_label')),
+                                    room=_short(sub.get('room') or 'research'),
+                                    agent=_short(sub.get('name') or 'Subagente'),
+                                    acts=[], step=_short(sub.get('step')),
+                                    depends_on=[]))
     return dict(schema_version=1, queue=queue, workers=workers, paused=bool(paused), checked_at=time.time())
 
 

@@ -68,11 +68,22 @@ const DATA = {
       await page.locator('#labels [data-room=engineering]').click(); assert.match(await page.locator('#workers .did').innerText(), /A correr testes/);
       await btn('Orientar').click(); await page.fill('#askInput', 'Vê o y'); await yes(); await sent('/api/chat/subchat/guide', b => b.turn_id === 't3' && b.node_id === 'w' && b.text === 'Vê o y'); await said('entregue'); await shut();
 
-      // Conversas: registo, leitura completa e repetição na estação, com quem fala e a quem
+      // Dois trabalhadores na mesma sala têm aspeto individual diferente
+      const distinctLooks = await page.evaluate(() => {
+        const a = personLook({ id: 'w1', agent: 'Codex', model: 'codex:gpt-6.1-sol' }, 'engineering', 0);
+        const b = personLook({ id: 'w2', agent: 'Claude Sonnet', model: 'sonnet' }, 'engineering', 1);
+        const c = personLook({ id: 'w3', agent: 'Codex', model: 'codex:gpt-6.1-sol' }, 'engineering', 2);
+        return JSON.stringify(a) !== JSON.stringify(b) && JSON.stringify(a) !== JSON.stringify(c);
+      });
+      assert.ok(distinctLooks, 'individuos na mesma sala devem ser visualmente distintos');
+
+      // Conversas: registo, leitura completa e repetição na estação, com quem fala e a quem, e visita à sala
       await dock('talk'); await page.getByText('Escolhi Codex: livre').waitFor(); await page.locator('details summary').click();
       const msg = page.locator('.msg').nth(1); assert.match(await msg.innerText(), /DeepSeek[\s\S]*Codex \(Engenharia\)[\s\S]*Está no turno/); await msg.click(); assert.equal(await msg.getAttribute('aria-expanded'), 'true');
       await btn('Rever na estação').click(); assert.ok(await page.locator('#drawer').isHidden());
-      await page.locator('.balloon', { hasText: 'Maestro para DeepSeek' }).waitFor(); await page.locator('.balloon', { hasText: 'DeepSeek para Codex' }).waitFor({ timeout: 20000 });
+      await page.locator('.balloon', { hasText: 'Maestro para DeepSeek' }).waitFor();
+      await page.locator('.balloon', { hasText: 'DeepSeek para Codex' }).waitFor({ timeout: 20000 });
+      await page.waitForFunction(() => couriers.some(c => !c.boss && c.room === 'engineering'));
       await page.locator('#noticeAction').click(); assert.ok(await page.locator('#notice').isHidden());
 
       // Todas as salas abrem, com título e explicação

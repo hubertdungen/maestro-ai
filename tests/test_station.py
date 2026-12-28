@@ -47,6 +47,24 @@ class StationTests(unittest.TestCase):
                  'workflow': {'nodes': [{'id': i, 'role': 'scout', 'status': 'running', 'engine': 'codex'} for i in 'xy']}}]
         self.assertEqual([[a['text'] for a in w['acts']] for w in station.snapshot([], jobs, False)['workers']], [['A ler: a.py'], []])
 
+    def test_single_job_subagents_project_workers_and_talk(self):
+        from maestro_activity import ActivityStream
+        s = ActivityStream('codex')
+        s.feed('{"type":"item.started","item":{"id":"c1","type":"collab_tool_call","tool":"spawn_agent","status":"in_progress","task_name":"wayback","prompt":"Pesquisar Wayback Machine","receiver_thread_ids":["th1"]}}')
+        s.feed('{"type":"item.completed","item":{"id":"c2","type":"collab_tool_call","tool":"wait","status":"completed","receiver_thread_ids":["th1"],"agents_states":{"th1":{"status":"completed","message":"Encontrados 3 registos"}}}}')
+        jobs = [{'status': 'running', 'chat_id': 'c1', 'task_id': 't1', 'project': 'nas', 'agent_label': 'Motor · Codex (gpt-6.1-sol)',
+                 'current_step': 'A pesquisar', 't0': 100.0, 'subagents': list(s.subagents.values()), 'collab': list(s.collab)}]
+        snap = station.snapshot([], jobs, False)
+        self.assertEqual([(w['agent'], w['room'], w['status']) for w in snap['workers']],
+                         [('Codex', 'nas', 'running'), ('wayback', 'research', 'done')])
+        with tempfile.TemporaryDirectory() as folder:
+            talk = station.talk(Path(folder), [{'id': 't1', 'chat_id': 'c1', 'text': 'Investigar'}], jobs)
+        self.assertEqual(len(talk['missions']), 1)
+        kinds = [m['kind'] for m in talk['missions'][0]['messages']]
+        self.assertEqual(kinds, ['ask', 'order', 'order', 'result'])
+        self.assertEqual(talk['missions'][0]['messages'][2]['to'][0]['room'], 'research')
+        self.assertEqual(talk['missions'][0]['messages'][3]['source']['name'], 'wayback')
+
     def test_routine_runs_only_on_chosen_weekdays(self):
         monday, saturday = features.dt.datetime(2026, 12, 28, 9, 0), features.dt.datetime(2027, 1, 2, 9, 0)
         base = {'enabled': True, 'time_hhmm': '09:00'}

@@ -1394,6 +1394,10 @@ def _execute_agent_turn(engine_choice: str, full_prompt: str, raw_user_text: str
                         with JOBS_LOCK:
                             if events and events.todos is not None:
                                 job['todos'] = copy.deepcopy(events.todos)
+                            if events and events.subagents and sink is out_chunks:
+                                job['subagents'] = copy.deepcopy(list(events.subagents.values())[-12:])
+                            if events and events.collab and sink is out_chunks:
+                                job['collab'] = copy.deepcopy(events.collab[-24:])
                             if events and events.session_id and not plan.get('_workflow_internal'):
                                 job['session'] = {'engine': chosen, 'id': events.session_id, 'cwd': work_cwd,
                                                   'model_id': (selection or {}).get('id'), 'effort': (selection or {}).get('effort')}
@@ -2987,9 +2991,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(200, STATION_INTEGRATIONS.nas_snapshot())
         if u.path == "/api/station/talk":
             with TURN_QUEUE.lock:
-                tasks = [{k: t.get(k) for k in ("id", "chat_id", "project")} for t in TURN_QUEUE.tasks]
+                tasks = [{k: t.get(k) for k in ("id", "chat_id", "project", "text", "ts")} for t in TURN_QUEUE.tasks]
             with JOBS_LOCK:
-                jobs = [{k: copy.deepcopy(j.get(k)) for k in ("chat_id", "task_id", "workflow", "project")} for j in ACTIVE_JOBS.values() if j.get("status") == "running"]
+                jobs = [{k: copy.deepcopy(j.get(k)) for k in ("chat_id", "task_id", "workflow", "project", "agent_label", "current_step", "t0", "progress_events", "subagents", "collab")}
+                        | {"children": [{k: copy.deepcopy(c.get(k)) for k in ("node_id", "progress_events")} for c in j.get("children", []) if c.get("status") == "running"]}
+                        for j in ACTIVE_JOBS.values() if j.get("status") == "running"]
             return self._reply(200, STATION.talk(M.STATE_DIR / "workflows", tasks, jobs))
         if u.path == "/api/station":
             with TURN_QUEUE.lock:
@@ -2997,7 +3003,7 @@ class Handler(BaseHTTPRequestHandler):
             # um pedido numa conversa arquivada fica guardado para recuperar, mas não está à espera de vez
             tasks = [t for t in tasks if t.get("status") != "queued" or not (load_chat(t.get("chat_id")) or {}).get("archived")]
             with JOBS_LOCK:
-                jobs = [{k: copy.deepcopy(j.get(k)) for k in ("status", "chat_id", "task_id", "agent_label", "local", "current_step", "workflow", "project", "progress_events")}
+                jobs = [{k: copy.deepcopy(j.get(k)) for k in ("status", "chat_id", "task_id", "agent_label", "local", "current_step", "workflow", "project", "progress_events", "subagents")}
                         | {"children": [{k: copy.deepcopy(c.get(k)) for k in ("node_id", "progress_events")} for c in j.get("children", []) if c.get("status") == "running"]}
                         for j in ACTIVE_JOBS.values() if j.get("status") == "running"]
             return self._reply(200, STATION.snapshot(tasks, jobs, queue_settings()["paused"]))

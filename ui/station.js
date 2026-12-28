@@ -289,31 +289,96 @@ const FURNISH = {
 };
 
 // ── Tripulação: um residente por sala; cada passo em execução é um tripulante ao posto ──
-const SPOTS = { command: [[45, 42], [259, 42], [45, 96], [259, 96]], research: [[43, 36], [93, 36], [139, 36]], engineering: [[50, 40], [141, 36], [193, 36]], security: [[59, 36], [157, 36]], laboratory: [[47, 36], [209, 36]], archive: [[169, 36], [42, 34]], home: [[40, 38], [94, 38], [67, 38]], nas: [[62, 46], [126, 46], [160, 46]], media: [[126, 14], [80, 58]] };
-const FRONT = ['..aaaaaa..', '.abbbbbba.', '.akkkkkka.', '.akvvvvka.', '.akvvvvka.', '.abbbbbba.', '..cccccc..', '.bbbbbbbb.', 'bbbvvbbbab', 'b.bbbbbb.b', 'b.bbbbbb.b', '..cccccc..'];
-const BACK = ['..aaaaaa..', '.abbbbbba.', '.abbbbbba.', '.abbbbbba.', '.abbbbbba.', '.abbbbbba.', '..cccccc..', '.bccccccb.', 'bbcvccvcbb', 'b.cccccc.b', 'b.cccccc.b', '..cccccc..'];
-function person(D, x, y, color, pose, t) {
-  const map = { a: '#f6efe2', b: '#cfc5b4', c: '#8a7f70', k: '#1b1713', v: color }, art = pose === 'work' ? BACK : FRONT;
+const SPOTS = {
+  command: [[45, 42], [259, 42], [45, 96], [259, 96], [104, 24], [202, 24]],
+  research: [[43, 36], [93, 36], [139, 36], [175, 44], [205, 44]],
+  engineering: [[50, 40], [141, 36], [193, 36], [86, 40], [168, 56]],
+  security: [[59, 36], [157, 36], [107, 48], [32, 56], [182, 56]],
+  laboratory: [[47, 36], [209, 36], [92, 52], [166, 52]],
+  archive: [[169, 36], [42, 34], [100, 34], [132, 56]],
+  home: [[40, 38], [94, 38], [67, 38], [120, 38], [190, 54]],
+  nas: [[62, 46], [126, 46], [160, 46], [32, 46], [94, 46]],
+  media: [[126, 14], [80, 58], [170, 58], [46, 58]],
+};
+const SUITS = [
+  { a: '#f6efe2', b: '#cfc5b4', c: '#8a7f70' },
+  { a: '#9ad8ff', b: '#528cc4', c: '#2f5680' },
+  { a: '#ffd394', b: '#cf8238', c: '#804c1c' },
+  { a: '#a4f0c4', b: '#4aa374', c: '#2a6144' },
+  { a: '#d4b8ff', b: '#8661bd', c: '#4d3678' },
+  { a: '#ffb3a7', b: '#c95c50', c: '#7a3129' },
+  { a: '#f7b2d9', b: '#b85c91', c: '#6e3256' },
+  { a: '#b8d0dc', b: '#627c8c', c: '#3a4a54' },
+];
+const HAIRS = ['#3b2416', '#9e4728', '#d9a441', '#cfd8e3', '#1c1b22', '#6b4226', '#4a7a96'];
+const SKINS = ['#f2c9a5', '#e3b088', '#c68a5e', '#8d5b3c'];
+const HEADS_F = [
+  ['..aaaaaa..', '.abbbbbba.', '.akkkkkka.', '.akvvvvka.', '.akvvvvka.', '.abbbbbba.'],
+  ['.h.hhhh.h.', '.hhhhhhhh.', '.hssssssh.', '.hskssksh.', '.hssssssh.', '..hssssh..'],
+  ['..hhhhhh..', '.hhhhhhhh.', '.hhsssshh.', '.hhkvvkhh.', '.hhsssshh.', '.h.ssss.h.'],
+  ['..vvvvvv..', '.vvvvvvvv.', '.kkkkkkkk.', '.hssssssh.', '.hskssksh.', '..ssssss..'],
+  ['..hhhhh...', '.hhhhhhhh.', '.hssssssh.', '.hkvvvksh.', '.hssssssh.', '..ssssss..'],
+  ['.hhhhhhhh.', 'hhhhhhhhhh', '.hssssssh.', '.hskssksh.', '.hhsssshh.', '..hhhhhh..'],
+  ['...vvvv...', '..vvvvvv..', '.vkkkkkkv.', '.vksssskv.', '.vksvvskv.', '..vvvvvv..'],
+];
+const HEADS_B = [
+  ['..aaaaaa..', '.abbbbbba.', '.abbbbbba.', '.abbbbbba.', '.abbbbbba.', '.abbbbbba.'],
+  ['.h.hhhh.h.', '.hhhhhhhh.', '.hhhhhhhh.', '.hhhhhhhh.', '.hhhhhhvh.', '..cccccc..'],
+  ['..hhhhhh..', '.hhhhhhhh.', '.hhhhhhhh.', '.hhhhhhhh.', '.hhhhhhhh.', '.h.hhhh.h.'],
+  ['..vvvvvv..', '.vvvvvvvv.', '.vvvvvvvv.', '.hhhhhhhh.', '.hhhhhhhh.', '..cccccc..'],
+  ['..hhhhh...', '.hhhhhhhh.', '.hhhhhhhh.', '.hhhhhhhh.', '.hhhhhhvh.', '..cccccc..'],
+  ['.hhhhhhhh.', 'hhhhhhhhhh', '.hhhhhhhh.', '.hhhhhhhh.', '.hhhhhhhh.', '..hhhhhh..'],
+  ['...vvvv...', '..vvvvvv..', '.vvvvvvvv.', '.vvvvvvvv.', '.vvvvvvvv.', '..vvvvvv..'],
+];
+const BODY_F = ['..cccccc..', '.bbbbbbbb.', 'bbbvvbbbab', 'b.bbbbbb.b', 'b.bbbbbb.b', '..cccccc..'];
+const BODY_B = ['..cccccc..', '.bccccccb.', 'bbcvccvcbb', 'b.cccccc.b', 'b.cccccc.b', '..cccccc..'];
+function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; }
+function personLook(job, roomId, idx = 0) {
+  const name = job ? agentName(job) + ' ' + (job.model || '') : '';
+  const key = job ? `${job.id || ''}:${agentName(job)}:${roomId}` : `res:${roomId}:${idx}`;
+  const h = hashStr(key);
+  let suitIdx = h % SUITS.length;
+  if (/codex/i.test(name)) suitIdx = (1 + (h % 2) * 6) % SUITS.length;
+  else if (/sonnet|claude/i.test(name)) suitIdx = /opus/i.test(name) ? 4 : /haiku/i.test(name) ? 3 : 2;
+  else if (/deepseek/i.test(name)) suitIdx = 7;
+  else if (/antigravity|gemini/i.test(name)) suitIdx = 0;
+  const suit = SUITS[(suitIdx + (idx > 0 ? idx % 3 : 0)) % SUITS.length];
+  const style = (h >>> 3) % HEADS_F.length;
+  return { ...suit, k: '#1b1713', v: (ROOMS[roomId] || ROOMS.command).color, h: HAIRS[(h >>> 6) % HAIRS.length], s: SKINS[(h >>> 9) % SKINS.length], style };
+}
+function person(D, x, y, look, pose, t) {
+  const l = typeof look === 'string' ? { a: '#f6efe2', b: '#cfc5b4', c: '#8a7f70', k: '#1b1713', v: look, h: '#3b2416', s: '#f2c9a5', style: 0 } : look;
+  const back = pose === 'work', art = [...(back ? HEADS_B[l.style || 0] : HEADS_F[l.style || 0]), ...(back ? BODY_B : BODY_F)];
   x = Math.round(x) - 5; y = Math.round(y) - 17; D(x, y + 16, 10, 2, '#0007');
   const bob = pose === 'walk' && t % 4 < 2 ? 1 : 0;
-  art.forEach((row, j) => { for (let i = 0; i < 10; i++) if (map[row[i]]) D(x + i, y + j - bob, 1, 1, map[row[i]]); });
+  art.forEach((row, j) => { for (let i = 0; i < 10; i++) if (l[row[i]]) D(x + i, y + j - bob, 1, 1, l[row[i]]); });
   const step = pose === 'walk' ? (t % 4 < 2 ? 1 : -1) : 0;
-  D(x + 2, y + 12 - bob, 2, 4 - (step > 0), '#8a7f70'); D(x + 6, y + 12 - bob, 2, 4 - (step < 0), '#8a7f70');
-  if (pose === 'work') { D(x + (t % 4 < 2 ? 0 : 9), y + 6, 1, 3, '#f6efe2'); }
+  D(x + 2, y + 12 - bob, 2, 4 - (step > 0), l.c); D(x + 6, y + 12 - bob, 2, 4 - (step < 0), l.c);
+  if (pose === 'work') D(x + (t % 4 < 2 ? 0 : 9), y + 6, 1, 3, l.a);
+  if (pose === 'talk') { D(x + (t % 6 < 3 ? -1 : 10), y + 7, 1, 3, l.s); D(x + 4, y + 4, 2, 1, t % 6 < 3 ? l.v : l.k); }
 }
 function crewStep(id, t) {
-  const [rx, ry, rw, rh] = world.rooms[id], list = crew[id] || (crew[id] = []), jobs = crewIn(id), want = Math.max(id === 'command' ? 0 : 1, Math.min(jobs.length, 8)); // no Comando, quem lá está sempre é o Maestro
-  const aisle = rh - 14, spots = SPOTS[id];
-  while (list.length < want) list.push({ x: rw / 2 + list.length * 14 - 20, y: aisle, wait: 0, tx: rw / 2 });
-  list.length = want;
+  const [rx, ry, rw, rh] = world.rooms[id], prev = crew[id] || [], jobs = crewIn(id), want = Math.max(id === 'command' ? 0 : 1, Math.min(jobs.length, 8)); // no Comando, quem lá está sempre é o Maestro
+  const aisle = rh - 14, spots = SPOTS[id], now = Date.now();
+  const list = [];
+  for (let i = 0; i < want; i++) {
+    const job = jobs[i], kept = job && prev.find(p => p.job && p.job.id === job.id);
+    const p = kept || prev[i] || { x: rw / 2 + i * 14 - 20, y: aisle, wait: 0, tx: rw / 2 };
+    p.slot = i; p.job = job; p.look = personLook(job, id, i);
+    list.push(p);
+  }
+  crew[id] = list;
   list.forEach((p, i) => {
-    const busy = i < jobs.length, spot = busy && spots[i]; let tx, ty;
+    const busy = i < jobs.length, spot = busy && (spots[i] || [28 + ((i * 29) % Math.max(40, rw - 56)), 48]); let tx, ty;
+    const talkKey = p.job ? `${id}:${p.job.id}` : `${id}:res:${i}`;
+    const talking = interacting[talkKey] && interacting[talkKey].until > now;
+    if (talking) { p.pose = 'talk'; p.busy = busy; return; }
     if (spot) { tx = Math.min(spot[0], rw - 20); ty = spot[1] + WALL + 8; }
     else { if (--p.wait <= 0 && Math.abs(p.x - p.tx) < 2) { p.wait = busy ? 8 : 40 + Math.random() * 90; p.tx = 24 + Math.random() * (rw - 48); } tx = p.wait > 0 && !busy ? p.x : p.tx; ty = aisle; }
     // Anda pelo corredor da frente e só depois sobe ao posto, para não atravessar os móveis
     const far = Math.abs(p.x - tx) > 1.5; let pose = 'stand';
     if (far && p.y < aisle - 1) { p.y += 1.5; pose = 'walk'; } else if (far) { p.x += Math.sign(tx - p.x) * 1.5; pose = 'walk'; } else if (Math.abs(p.y - ty) > 1.5) { p.y += Math.sign(ty - p.y) * 1.5; pose = 'walk'; } else if (spot) pose = 'work';
-    p.pose = pose; p.busy = busy; p.job = jobs[i];
+    p.pose = pose; p.busy = busy;
   });
 }
 // ───────────────────────── O que os agentes fazem ─────────────────────────
@@ -359,11 +424,13 @@ const lastAct = w => { const a = actsOf(w).filter(e => e.kind === 'action').pop(
 const agentName = w => (w.agent || w.model || 'Agente').replace(/^Motor · /, '');
 function icon(D, name, x, y, color) { ICONS[name].forEach((row, j) => { for (let i = 0; i < 7; i++) if (row[i] === '#') D(x + i, y + j, 1, 1, color); }); }
 
-// ── Entregas: quem passa trabalho a outro vai mesmo lá, pelos corredores ──
-let couriers = [], got = {};
+// ── Entregas: quem passa trabalho a outro vai mesmo lá, pelos corredores e até ao posto do colega ──
+let couriers = [], got = {}, interacting = {};
 function route(from, to) {
+  if (from === to) return [];
   const prev = { [from]: '' }, todo = [from];
   for (const r of todo) for (const [a, b] of world.halls) { const n = a === r ? b : b === r ? a : ''; if (n && !(n in prev)) { prev[n] = r; todo.push(n); } }
+  if (!(to in prev)) return [];
   const rooms = []; for (let r = to; r; r = prev[r]) rooms.unshift(r);
   const pts = [], aisle = id => world.rooms[id][1] + world.rooms[id][3] - 14;
   for (let i = 0; i + 1 < rooms.length; i++) {
@@ -375,21 +442,66 @@ function route(from, to) {
   }
   return pts;
 }
-function send(msg, room) {
-  const from = spot(msg.source), path = [...route(msg.source.room, room)], a = world.rooms[room]; path.push([a[0] + a[2] / 2, a[1] + a[3] - 14]);
-  const who = msg.source.name === 'Maestro' ? null : member(msg.source);
-  couriers.push({ x: from.x, y: from.y, path, room, who, msg, color: ROOMS[msg.source.room].color, boss: msg.source.name === 'Maestro', home: [...path].reverse().slice(1).concat([[from.x, from.y]]), wait: 0 });
+function targetSpot(t) {
+  if (t.name === 'Maestro') return [boss.x - 16, boss.y];
+  const r = world.rooms[t.room], list = crew[t.room] || [];
+  const p = (t.node && list.find(c => c.job && c.job.id === t.node)) || list[0];
+  if (p) {
+    const side = p.x > r[2] / 2 ? -13 : 13;
+    return [Math.max(r[0] + 18, Math.min(r[0] + r[2] - 18, r[0] + p.x + side)), Math.min(r[1] + r[3] - 12, r[1] + p.y + 4)];
+  }
+  return [r[0] + r[2] / 2, r[1] + r[3] - 14];
+}
+function send(msg, targets) {
+  const from = spot(msg.source, msg.id), isBoss = msg.source.name === 'Maestro' || msg.source.name === 'Hubert';
+  const candidate = isBoss ? null : member(msg.source);
+  const who = candidate && !couriers.some(c => c.who === candidate) ? candidate : null;
+  const look = (who && who.look) || personLook({ id: msg.source.node || msg.source.name, agent: msg.source.name }, msg.source.room, 0);
+  const legs = []; let curRoom = msg.source.room; const fullTrail = [[from.x, from.y]];
+  for (const t of targets) {
+    const seg = route(curRoom, t.room), dest = targetSpot(t);
+    const path = [...seg, dest];
+    legs.push({ path, target: t });
+    fullTrail.push(...path);
+    curRoom = t.room;
+  }
+  if (!legs.length) return;
+  const first = legs.shift();
+  const home = [...route(curRoom, msg.source.room), [from.x, from.y]];
+  couriers.push({ x: from.x, y: from.y, path: first.path, target: first.target, legs, room: first.target.room, who, look, msg, color: ROOMS[msg.source.room].color, boss: isBoss, home, wait: 0 });
 }
 function courierStep(p) {
-  if (p.wait > 0) { p.pose = 'stand'; if (--p.wait === 0) { if (p.boss || p.back) p.gone = true; else { p.back = true; p.path = p.home; } } return; }
+  if (p.wait > 0) {
+    p.pose = p.back ? 'stand' : 'talk';
+    if (!p.back && p.wait === 12 && p.target && p.target.name !== p.msg.source.name && !small()) {
+      const ack = p.msg.kind === 'order' ? 'Recebido, vou tratar disto.' : p.msg.kind === 'guide' ? 'Orientação recebida.' : 'Obrigado, recebido.';
+      speak(p.target, p.msg.source.name, ack, p.msg.id + ':ack:' + p.target.room + ':' + (p.target.node || ''));
+    }
+    if (--p.wait === 0) {
+      if (p.back) p.gone = true;
+      else if (p.legs && p.legs.length) { const nxt = p.legs.shift(); p.path = nxt.path; p.target = nxt.target; p.room = nxt.target.room; }
+      else if (p.boss) p.gone = true;
+      else { p.back = true; p.path = p.home; }
+    }
+    return;
+  }
   let step = p.boss ? 7 : p.back ? 7 : 5; p.pose = 'walk';
   while (step > 0 && p.path.length) { const [tx, ty] = p.path[0], h = Math.hypot(tx - p.x, ty - p.y), m = Math.min(step, h); if (h > m) { p.x += (tx - p.x) / h * m; p.y += (ty - p.y) / h * m; } else { p.x = tx; p.y = ty; p.path.shift(); } step -= m || .5; }
-  if (!p.path.length) { p.wait = p.back ? 1 : 14; if (!p.back) got[p.room] = 30; }
+  if (!p.path.length) {
+    if (p.back) { p.wait = 1; return; }
+    p.wait = p.boss ? 16 : 24;
+    got[p.room] = 36;
+    if (p.target) {
+      if (p.target.node) got[p.room + ':' + p.target.node] = 36;
+      const talkKey = p.target.node ? `${p.room}:${p.target.node}` : `${p.room}:res:0`;
+      interacting[talkKey] = { until: Date.now() + 2400 };
+    }
+  }
 }
 function drawCourier(D, p, t) {
   const x = Math.round(p.x), y = Math.round(p.y);
   if (p.boss) { const b = Math.round(Math.sin(t / 2)); D(x - 5, y, 10, 2, '#0006'); D(x - 6, y - 15 + b, 12, 7, '#7a5a1e'); D(x - 5, y - 16 + b, 10, 7, '#f5c451'); D(x - 3, y - 14 + b, 6, 3, '#1b1713'); D(x - 2 + (t >> 2) % 4, y - 13 + b, 1, 1, '#fff3c0'); D(x - 9, y - 17 + b, 5, 1, t % 2 ? '#fff' : '#a8967b'); D(x + 4, y - 17 + b, 5, 1, t % 2 ? '#a8967b' : '#fff'); D(x - 4, y - 8 + b, 8, 5, '#eadfce'); D(x - 1, y - 7 + b, 2, 2, '#c5573e'); return; }
-  person(D, x, y, p.color, p.pose, t); if (!p.back) { D(x - 4, y - 9, 9, 7, '#eadfce'); D(x - 4, y - 9, 9, 1, '#fff'); D(x - 2, y - 7, 5, 1, p.color); D(x - 2, y - 5, 4, 1, '#8a7f70'); }
+  person(D, x, y, p.look || p.color, p.pose, t); if (!p.back) { D(x - 4, y - 9, 9, 7, '#eadfce'); D(x - 4, y - 9, 9, 1, '#fff'); D(x - 2, y - 7, 5, 1, p.color); D(x - 2, y - 5, 4, 1, '#8a7f70'); }
 }
 
 // ── O Maestro: rege a estação em frente à mesa do Comando ──
@@ -417,10 +529,17 @@ function drawBoss(D, t, c) {
 let balloons = [], tags = {};
 const plain = s => String(s || '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`#>|]+/g, '').replace(/^\s*[-•]\s+/gm, '').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
 const gist = (s, n = 130) => { const t = plain(s).replace(/\n/g, ' · '); if (t.length <= n) return t; return t.slice(0, n).replace(/\s+\S*$/, '') + '…'; };
-const member = who => (crew[who.room] || [])[Math.max(0, crewIn(who.room).findIndex(w => w.id === who.node))];
-function spot(who) { // onde está quem fala
+function member(who) {
+  const list = crew[who.room] || [];
+  if (who.node) {
+    const exact = list.find(p => p.job && p.job.id === who.node);
+    if (exact) return exact;
+  }
+  return list.find(p => !p.busy) || null;
+}
+function spot(who, id) { // onde está quem fala
   if (who.name === 'Maestro') return boss; const r = world.rooms[who.room]; if (who.name === 'Hubert') return { x: r[0] + r[2] / 2, y: r[1] + WALL + 48 };
-  const p = member(who), away = p && couriers.find(c => c.who === p); if (away) return away; return p ? { x: r[0] + p.x, y: r[1] + p.y } : { x: r[0] + r[2] / 2, y: r[1] + r[3] - 20 };
+  const p = member(who), away = couriers.find(c => (id && c.msg && c.msg.id === id) || (p && c.who === p)); if (away) return away; return p ? { x: r[0] + p.x, y: r[1] + p.y } : { x: r[0] + r[2] / 2, y: r[1] + r[3] - 20 };
 }
 function speak(who, to, text, id) {
   balloons = balloons.filter(b => b.key !== who.name + who.room + (who.node || '') || b.el.remove()); while (balloons.length >= (small() ? 1 : 3)) balloons.shift().el.remove();
@@ -429,7 +548,7 @@ function speak(who, to, text, id) {
 }
 function placeTalk() {
   const at = (el, x, y, dy) => { const w = el.offsetWidth / 2 + 6, h = el.offsetHeight; el.style.transform = `translate(${Math.round(Math.max(w, Math.min(innerWidth - w, cam.x + x * cam.s)))}px,${Math.round(Math.max(h + 54, cam.y + (y + dy) * cam.s))}px) translate(-50%,-100%)`; };
-  for (const b of balloons) { const p = spot(b.who); at(b.el, p.x, p.y, -30); }
+  for (const b of balloons) { const p = spot(b.who, b.id); at(b.el, p.x, p.y, -30); }
   const m = $('maestro'); m.style.transform = `translate(${Math.round(cam.x + boss.x * cam.s)}px,${Math.round(cam.y + (boss.y + 4) * cam.s)}px) translateX(-50%)`;
   m.hidden = cam.s < 1; const seen = {};
   if (cam.s >= 2.2) for (const id of selected ? [selected] : Object.keys(ROOMS)) crewIn(id).slice(0, 8).forEach((w, i) => { const p = (crew[id] || [])[i], a = lastAct(w), note = gist(noteOf(w), 90); if (!p) return; const k = w.chat_id + w.id; seen[k] = 1; const el = tags[k] || (tags[k] = $('talk').appendChild(node('div', null, 'tag'))), text = [agentName(w), a ? a.text : 'A pensar', note].join('|'); if (el.dataset.text !== text) { el.dataset.text = text; el.replaceChildren(node('b', agentName(w)), node('span', a ? a.text : 'A pensar')); if (note) el.append(node('small', note)); } el.hidden = hovered === p || balloons.some(b => b.who.node && b.who.node === w.id); at(el, world.rooms[id][0] + p.x, world.rooms[id][1] + p.y, -30); });
@@ -448,7 +567,7 @@ function personAt(px, py) {
 }
 function about(h) { // [nome, estado, linhas]
   if (h.boss) { const n = ((snapshot || {}).workers || []).filter(w => w.status === 'running'), last = (mind.thoughts || [])[0]; return ['Maestro', 'Orquestrador', [n.length ? 'A coordenar ' + n.map(agentName).join(', ') + '.' : 'À espera de uma missão.', last && 'Última decisão, às ' + hour(last.ts) + ': ' + last.text + '.', 'Clica para ver as conversas.']]; }
-  if (h.courier) { const m = h.courier.msg, to = [...new Set((m.to || []).map(t => t.name))].join(' e '); return [h.courier.boss ? 'Drone do Maestro' : m.source.name, h.courier.back ? 'De volta ao posto' : (h.courier.boss ? 'Leva uma tarefa a ' : 'Leva o resultado a ') + to, [gist(m.text, 160)]]; }
+  if (h.courier) { const m = h.courier.msg, to = [...new Set((m.to || []).map(t => t.name))].join(' e '), verb = h.courier.boss ? 'Leva uma tarefa a ' : m.kind === 'order' ? 'A delegar tarefa a ' : m.kind === 'update' ? 'A partilhar progresso com ' : 'Leva o resultado a '; return [h.courier.boss ? 'Drone do Maestro' : m.source.name, h.courier.back ? 'De volta ao posto' : verb + to, [gist(m.text, 160)]]; }
   if (h.thing) { const on = h.thing.names.some(deviceOn); return [h.thing.names[0], on ? 'Ligada' : 'Desligada', []]; }
   const w = h.p.job; if (w) { const a = lastAct(w), l = live[w.chat_id] || {}, note = noteOf(w); return [agentName(w), a ? a.text : 'A pensar', [note && '«' + gist(note, 170) + '»', taskOf(w), 'Missão: ' + (w.turn_id && w.title ? w.title : missionName(w.chat_id)), l.since && 'Há ' + clock((Date.now() - l.since) / 1000)]]; }
   const past = missions.flatMap(m => m.messages.filter(x => x.kind === 'result' && x.source.room === h.id)).sort((a, b) => b.ts - a.ts)[0];
@@ -465,14 +584,18 @@ function drawTip() {
 let missions = [], mind = { now: '', thoughts: [] }, said = null, script = [], playing = null, replay = '';
 const key_ = (a, b) => a + ':' + b;
 function play(m) {
-  playing = { until: Date.now() + (calm ? 5000 : 3500), m }; const to = [...new Set((m.to || []).map(x => x.name))];
+  playing = { until: Date.now() + (calm ? 5000 : 3200), started: Date.now(), m }; const to = [...new Set((m.to || []).map(x => x.name))];
   speak(m.source, to.join(' e '), m.kind === 'order' ? m.text.split('\n')[0] : m.text, m.id); if (m.source.name === 'Maestro') boss.order = 30;
-  if (!calm) for (const room of [...new Set((m.to || []).map(x => x.room))].filter(r => r !== m.source.room).slice(0, 3)) send(m, room);
+  if (!calm && m.source.room && world.rooms[m.source.room]) {
+    const targets = (m.to || []).filter(t => t && t.room && world.rooms[t.room] && (t.room !== m.source.room || (t.node && t.node !== m.source.node) || (t.name && t.name !== m.source.name)));
+    const unique = []; for (const t of targets) if (!unique.some(u => u.room === t.room && (u.node || u.name) === (t.node || t.name))) unique.push(t);
+    if (unique.length) send(m, unique.slice(0, 3));
+  }
 }
 function stage() { // uma fala de cada vez: a seguinte espera que a entrega chegue
   const now = Date.now(); for (const b of balloons.filter(b => b.until < now)) { b.el.remove(); balloons.splice(balloons.indexOf(b), 1); }
   if (playing) for (const b of balloons) if (b.id === playing.m.id) b.until = Math.max(b.until, now + 1500);
-  if (playing && now > playing.until && !couriers.some(c => !c.back && c.path.length)) playing = null;
+  if (playing && now > playing.until && (!couriers.some(c => !c.back && (c.path.length || c.wait > 0)) || now > playing.started + 12000)) playing = null;
   if (!playing && script.length) play(script.shift()); else if (!playing && replay) { replay = ''; notice('Fim da repetição.'); }
 }
 function rewatch(m) { closePanel(); script = [...m.messages]; replay = m.id; playing = null; couriers = []; look(''); notice('A rever uma missão já feita.', { label: 'Parar', keep: true, run: () => { script = []; replay = ''; playing = null; couriers = []; $('notice').hidden = true; } }); }
@@ -481,16 +604,19 @@ async function refreshTalk() {
   if (t) missions = t.missions || []; if (th) mind = th;
   const lines = [...missions.flatMap(m => m.messages.map(x => ({ ...x, running: m.running }))),
     ...(mind.thoughts || []).map(x => ({ id: key_('t', x.ts), ts: x.ts, source: { name: 'Maestro', room: 'command' }, to: [], kind: 'thought', text: '«' + x.req + '»: ' + x.text })),
-    ...((snapshot || {}).workers || []).flatMap(w => (w.acts || []).filter(a => a.kind === 'update').map(a => ({ id: key_(w.chat_id + w.id, a.ts), ts: a.ts, source: { name: agentName(w), room: w.room, node: w.id }, to: [], kind: 'update', text: a.text, running: true })))].sort((a, b) => a.ts - b.ts);
-  const first = !said, fresh = lines.filter(l => !first && !said.has(l.id) && l.ts > Date.now() / 1000 - 180); said = new Set(lines.map(l => l.id));
-  if (!replay) script.push(...(first ? lines.filter(l => l.running).slice(-1) : fresh)); script.splice(0, replay ? 0 : Math.max(0, script.length - 6));
+    ...((snapshot || {}).workers || []).flatMap(w => (w.acts || []).filter(a => a.kind === 'update').map(a => ({ id: key_(w.chat_id + w.id, a.ts), ts: a.ts, source: { name: agentName(w), room: w.room, node: w.id }, to: w.room === 'command' ? [] : [{ name: 'Maestro', room: 'command' }], kind: 'update', text: a.text, running: true })))].sort((a, b) => a.ts - b.ts);
+  const first = !said, recent = Date.now() / 1000 - 300;
+  const fresh = lines.filter(l => !first && !said.has(l.id) && (l.running || l.ts > recent));
+  said = new Set(lines.map(l => l.id));
+  if (!replay) script.push(...(first ? lines.filter(l => l.running || l.ts > recent).slice(-5) : fresh));
+  script.splice(0, replay ? 0 : Math.max(0, script.length - 10));
   render();
 }
-const KIND = { ask: 'Pedido', plan: 'Plano', order: 'Tarefa', result: 'Resultado', error: 'Falhou', guide: 'Orientação' };
+const KIND = { ask: 'Pedido', plan: 'Plano', order: 'Tarefa', result: 'Resultado', error: 'Falhou', guide: 'Orientação', update: 'Progresso' };
 const hour = ts => new Date(ts * 1000).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
 function line(m) {
   const e = node('button', null, 'msg'), head = node('span', null, 'msg-head'), who = node('b', m.source.name); e.type = 'button'; e.dataset.kind = m.kind; who.style.color = m.source.name === 'Maestro' ? '#f5c451' : m.source.name === 'Hubert' ? '#fff' : ROOMS[m.source.room].color;
-  const to = [...new Set((m.to || []).map(x => x.name + (x.node ? ' (' + ROOMS[x.room].name + ')' : '')))]; head.append(who, node('span', 'para ' + to.join(', '))); e.append(head, node('span', plain(m.text), 'msg-text'), node('small', KIND[m.kind] + ' · ' + hour(m.ts)));
+  const to = [...new Set((m.to || []).map(x => x.name + (x.node ? ' (' + ROOMS[x.room].name + ')' : '')))]; head.append(who, node('span', 'para ' + to.join(', '))); e.append(head, node('span', plain(m.text), 'msg-text'), node('small', (KIND[m.kind] || 'Nota') + ' · ' + hour(m.ts)));
   e.setAttribute('aria-expanded', 'false'); e.onclick = () => e.setAttribute('aria-expanded', String(e.getAttribute('aria-expanded') !== 'true')); return e;
 }
 function drawTalk() {
@@ -498,7 +624,7 @@ function drawTalk() {
   fill('mind', (mind.thoughts || []).slice(0, 4), x => item(x.text[0].toUpperCase() + x.text.slice(1), ['«' + x.req + '» · ' + hour(x.ts)]), 'Sem decisões desde que o Maestro arrancou.');
   fill('dialogues', missions.map(({ ts, ...m }) => m), m => {
     const d = node('details'), s = node('summary'), when = m.messages.length ? new Date(m.messages[0].ts * 1000).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' }) : ''; d.open = m.running || !!(openTalks[m.id]); d.ontoggle = () => { openTalks[m.id] = d.open; };
-    s.append(node('strong', gist(m.title, 90)), node('small', (m.running ? 'A decorrer' : when) + ' · ' + new Set(m.messages.filter(x => x.kind === 'order').map(x => x.to[0].node)).size + ' tarefas')); d.append(s);
+    s.append(node('strong', gist(m.title, 90)), node('small', (m.running ? 'A decorrer' : when) + ' · ' + new Set(m.messages.filter(x => x.kind === 'order' && x.to && x.to[0]).map(x => x.to[0].node || x.to[0].name)).size + ' tarefas')); d.append(s);
     const row = actions(); if (m.messages.length) row.append(button('Rever na estação', () => rewatch(m), 'primary')); if (m.chat_id) row.append(button('Ver conversa', () => openChat(m.chat_id))); d.append(row, ...m.messages.map(line)); return d;
   }, 'Ainda não houve missões com vários agentes.');
 }
@@ -507,7 +633,7 @@ const openTalks = {};
 function drawCrew(D, t) {
   for (const p of couriers) if (!p.boss) drawCourier(D, p, t);
   const away = new Set(couriers.map(p => p.who)); // quem foi entregar trabalho deixou o posto
-  for (const id in ROOMS) { const [rx, ry] = world.rooms[id]; for (const p of (crew[id] || []).filter(p => !away.has(p)).sort((a, b) => a.y - b.y)) { const x = rx + p.x, y = ry + p.y; person(D, x, y, ROOMS[id].color, p.pose, t); const mail = got[id] > 0 && p === crew[id][0]; if (p.busy || mail) { const bx = Math.round(x) + 5, by = Math.round(y) - 30, a = mail ? { icon: 'mail' } : lastAct(p.job); D(bx, by, 13, 12, '#0d0a08'); D(bx + 1, by + 1, 11, 10, ROOMS[id].color); D(bx, by + 12, 3, 2, '#0d0a08'); if (a) icon(D, a.icon, bx + 3, by + 2 + (t % 12 < 6 ? 0 : 1), '#0d0a08'); else for (let i = 0; i < 3; i++) D(bx + 3 + i * 3, by + (((t >> 2) % 3) === i ? 4 : 5), 2, 2, '#0d0a08'); } } }
+  for (const id in ROOMS) { const [rx, ry] = world.rooms[id]; for (const p of (crew[id] || []).filter(p => !away.has(p)).sort((a, b) => a.y - b.y)) { const x = rx + p.x, y = ry + p.y; person(D, x, y, p.look || ROOMS[id].color, p.pose, t); const mail = (p.job && got[id + ':' + p.job.id] > 0) || (got[id] > 0 && p === crew[id][0]); if (p.busy || mail) { const bx = Math.round(x) + 5, by = Math.round(y) - 30, a = mail ? { icon: 'mail' } : lastAct(p.job); D(bx, by, 13, 12, '#0d0a08'); D(bx + 1, by + 1, 11, 10, (p.look && p.look.a) || ROOMS[id].color); D(bx, by + 12, 3, 2, '#0d0a08'); if (a) icon(D, a.icon, bx + 3, by + 2 + (t % 12 < 6 ? 0 : 1), '#0d0a08'); else for (let i = 0; i < 3; i++) D(bx + 3 + i * 3, by + (((t >> 2) % 3) === i ? 4 : 5), 2, 2, '#0d0a08'); } } }
 }
 
 function lifeStep() { bossStep(); for (const id in got) if (got[id] > 0) got[id]--; couriers.forEach(courierStep); couriers = couriers.filter(p => !p.gone); }
